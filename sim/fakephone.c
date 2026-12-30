@@ -25,7 +25,7 @@ static struct {
     uint32_t at;
     const char *last;
     int host;                          /* the fake computer: HOST_* */
-    int nexts, prevs, clicks, mx, my, moves, scroll, drags, held; /* what the remote sent it */
+    int nexts, prevs, clicks, mx, my, moves, scroll, drags, held; /* leftover host counters; the music app uses media */
     const char *media;                 /* the last media key */
 } fp = {.vol = 0.5f, .last = ""};
 

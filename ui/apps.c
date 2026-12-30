@@ -2,7 +2,6 @@
    Colours, fonts, the clock face and the meters come from the current theme (theme.h). */
 #include "doodle.h"
 #include "maze.h"
-#include "mic.h"
 #include "phone.h"
 #include "pip.h"
 #include "profile.h"
@@ -1371,196 +1370,6 @@ static void badge_open(lv_obj_t *scr)
     badge_build();
 }
 
-/* ================= noise: a sound level meter for the studio, the colour says how quiet it is ================= */
-
-#define NZ_LO 20  /* the dial's range, dB */
-#define NZ_HI 100
-#define NZ_BARS 40 /* the last 20 s, a bar per half second */
-
-static const struct { float below; uint32_t color; const char *word; } nz_bands[] = {
-    {30, 0x34C759, "тишина"}, {40, 0x9BE15D, "тихо"}, {55, 0xFFD60A, "разговор"}, {70, 0xFF9F0A, "шумно"}, {999, 0xFF453A, "громко"},
-};
-
-static struct {
-    lv_obj_t *arc, *num, *unit, *word, *span, *bars;
-    th_cell_t cells[NZ_BARS];
-    lv_timer_t *timer;
-    float slow, peak, lo, hi, hist[NZ_BARS];
-    int n, ticks;
-} nz;
-
-static int nz_band(float db)
-{
-    int i = 0;
-    while (db >= nz_bands[i].below) i++;
-    return i;
-}
-
-static void nz_reset(void) { nz.lo = 999, nz.hi = 0, nz.n = 0, nz.slow = 0; }
-
-static void nz_update(lv_timer_t *t)
-{
-    (void)t;
-    if (!mic_on()) return;
-    float db = mic_db();
-    nz.slow = nz.slow ? nz.slow + (db - nz.slow) * 0.1f : db; /* about a second: the number holds still enough to read */
-    nz.peak = fmaxf(nz.peak, db);
-    int b = nz_band(nz.slow);
-    uint32_t c = nz_bands[b].color;
-    lv_arc_set_value(nz.arc, (int32_t)fminf(NZ_HI, fmaxf(NZ_LO, db)));
-    lv_obj_set_style_arc_color(nz.arc, lv_color_hex(nz_bands[nz_band(db)].color), LV_PART_INDICATOR);
-    lv_label_set_text_fmt(nz.num, "%d", (int)lroundf(nz.slow));
-    lv_obj_set_style_text_color(nz.num, lv_color_hex(c), 0);
-    lv_label_set_text(nz.word, th_label(nz_bands[b].word));
-    lv_obj_set_style_text_color(nz.word, lv_color_hex(c), 0);
-    if (++nz.ticks % 5) return;
-    /* every half second: a bar of the loudest moment in it, and the session's quietest and loudest */
-    nz.lo = fminf(nz.lo, nz.slow), nz.hi = fmaxf(nz.hi, nz.peak);
-    memmove(nz.hist, nz.hist + 1, sizeof nz.hist - sizeof nz.hist[0]);
-    nz.hist[NZ_BARS - 1] = nz.peak, nz.peak = 0, nz.n++;
-    for (int i = 0; i < NZ_BARS; i++) {
-        float v = nz.hist[i];
-        int h = v > 0 ? 3 + (int)(fminf(1, fmaxf(0, (v - NZ_LO) / (NZ_HI - NZ_LO))) * 44) : 3;
-        nz.cells[i].y = (int16_t)(352 - h), nz.cells[i].h = (int16_t)h;
-        nz.cells[i].color = v > 0 ? nz_bands[nz_band(v)].color : th_off();
-    }
-    lv_obj_invalidate(nz.bars);
-    char s[48];
-    snprintf(s, sizeof s, "мин %d   макс %d", (int)lroundf(nz.lo), (int)lroundf(nz.hi));
-    lv_label_set_text(nz.span, th_label(s));
-}
-
-static void nz_tap(lv_event_t *e) { (void)e; nz_reset(), memset(nz.hist, 0, sizeof nz.hist), nz.ticks = 4, nz_update(NULL); }
-
-static void nz_close(void)
-{
-    if (nz.timer) lv_timer_delete(nz.timer), nz.timer = NULL;
-}
-
-static void nz_open(lv_obj_t *scr)
-{
-    nz_reset();
-    memset(nz.hist, 0, sizeof nz.hist);
-    nz.peak = 0, nz.ticks = 0;
-    /* the dial: 20..100 dB over three quarters of a turn, open at the bottom */
-    lv_obj_t *a = nz.arc = lv_arc_create(scr);
-    lv_obj_set_size(a, 420, 420);
-    lv_obj_center(a);
-    lv_obj_remove_flag(a, LV_OBJ_FLAG_CLICKABLE);
-    lv_arc_set_rotation(a, 135);
-    lv_arc_set_bg_angles(a, 0, 270);
-    lv_arc_set_range(a, NZ_LO, NZ_HI);
-    lv_arc_set_value(a, NZ_LO);
-    lv_obj_set_style_bg_opa(a, LV_OPA_TRANSP, LV_PART_KNOB);
-    lv_obj_set_style_pad_all(a, 0, LV_PART_KNOB);
-    lv_obj_set_style_arc_width(a, 10, 0);
-    lv_obj_set_style_arc_color(a, lv_color_hex(th->faint), 0);
-    lv_obj_set_style_arc_width(a, 10, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_rounded(a, th->radius > 0, 0);
-    lv_obj_set_style_arc_rounded(a, th->radius > 0, LV_PART_INDICATOR);
-    nz.num = th_text(scr, th->digits, th->text, mic_on() ? "" : "--");
-    lv_obj_align(nz.num, LV_ALIGN_CENTER, 0, -50);
-    nz.unit = th_text(scr, th->small, th->dim, "");
-    lv_label_set_text(nz.unit, "дБ"); /* the unit keeps its case */
-    lv_obj_align(nz.unit, LV_ALIGN_CENTER, 0, 14);
-    nz.word = th_text(scr, th->body, th->dim, mic_on() ? "" : "нет микрофона");
-    lv_obj_align(nz.word, LV_ALIGN_CENTER, 0, 52);
-    for (int i = 0; i < NZ_BARS; i++) nz.cells[i] = (th_cell_t){(int16_t)(SCR / 2 - NZ_BARS * 6 / 2 + i * 6), 349, 4, 3, th_off()};
-    nz.bars = th_cells(scr, nz.cells, NZ_BARS);
-    nz.span = th_text(scr, th->tiny, th_mute(), "");
-    lv_obj_align(nz.span, LV_ALIGN_TOP_MID, 0, 364);
-    lv_obj_add_flag(scr, LV_OBJ_FLAG_CLICKABLE); /* a tap starts the min/max and the bars over */
-    lv_obj_add_event_cb(scr, nz_tap, LV_EVENT_SHORT_CLICKED, NULL);
-    nz.timer = lv_timer_create(nz_update, 100, NULL);
-    nz_update(NULL);
-}
-
-/* ================= style: pick a theme ================= */
-
-static void style_apply(void *i) { shell_set_theme((int)(intptr_t)i); }
-static void style_pick(lv_event_t *e) { lv_async_call(style_apply, lv_event_get_user_data(e)); } /* after this screen is gone */
-
-/* the themes on offer (some are hidden for now), in order */
-static struct { int focus, n, ids[TH_COUNT]; lv_obj_t *rows[TH_COUNT], *labels[TH_COUNT], *cursors[TH_COUNT]; th_cell_t swatch[TH_COUNT * 3]; } st;
-
-static void style_list(void)
-{
-    st.n = 0;
-    for (int i = 0; i < TH_COUNT; i++)
-        if (!themes[i].hidden) st.ids[st.n++] = i;
-}
-
-static void style_show(void) /* terminal: the focus is the inverted row, [X] the theme in use */
-{
-    for (int k = 0; k < st.n; k++) {
-        int i = st.ids[k];
-        bool f = i == st.focus;
-        char t[48];
-        snprintf(t, sizeof t, "[%s] %s", i == theme_index() ? "X" : " ", themes[i].name);
-        lv_label_set_text(st.labels[k], th_label(t));
-        lv_obj_set_style_text_color(st.labels[k], lv_color_hex(f ? th->bg : th->dim), 0);
-        lv_obj_set_style_bg_opa(st.rows[k], f ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-        lv_obj_set_flag(st.cursors[k], LV_OBJ_FLAG_HIDDEN, !f);
-    }
-}
-
-static void style_row(lv_event_t *e) /* tap moves the focus; tap the focused row to apply it */
-{
-    int i = (int)(intptr_t)lv_event_get_user_data(e);
-    if (i == st.focus) lv_async_call(style_apply, (void *)(intptr_t)i);
-    else st.focus = i, style_show();
-}
-
-static bool style_button(int id)
-{
-    if (!TH_TERMINAL || id != PIP_BTN_PWR) return false;
-    lv_async_call(style_apply, (void *)(intptr_t)st.focus);
-    return true;
-}
-
-static void style_open_term(lv_obj_t *scr)
-{
-    th_header(scr, "пип-01 // стиль", 40);
-    st.focus = theme_index();
-    style_list();
-    for (int k = 0; k < st.n; k++) {
-        int i = st.ids[k], y = 122 + (TH_COUNT - st.n) * 25 + k * 50; /* fewer rows sit in the middle */
-        lv_obj_t *r = st.rows[k] = th_box(scr, 92, y, 282, 44, 0, th->text);
-        lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(r, style_row, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_left(r, 16, 0);
-        lv_obj_set_style_pad_column(r, 6, 0);
-        st.labels[k] = th_text(r, th->small, th->dim, "");
-        st.cursors[k] = th_cursor(r, 12, 16, th->bg);
-        /* the theme's own background and accent, framed */
-        st.swatch[k * 3] = (th_cell_t){384, (int16_t)(y + 9), 24, 26, th->mute};
-        st.swatch[k * 3 + 1] = (th_cell_t){386, (int16_t)(y + 11), 9, 22, themes[i].bg};
-        st.swatch[k * 3 + 2] = (th_cell_t){397, (int16_t)(y + 11), 9, 22, themes[i].accent};
-    }
-    th_cells(scr, st.swatch, st.n * 3);
-    th_text_at(scr, th->tiny, th->mute, "лицо пипа не меняется", -1, 331);
-    th_footer(scr, TH_UP " применить   " TH_DOWN " назад", 371);
-    style_show();
-}
-
-static void style_open(lv_obj_t *scr)
-{
-    if (TH_TERMINAL) { style_open_term(scr); return; }
-    lv_obj_t *title = th_text(scr, th->body, th->text, "Стиль");
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 50);
-    style_list();
-    for (int k = 0; k < st.n; k++) {
-        int i = st.ids[k];
-        lv_obj_t *b = th_button(scr, themes[i].name, i == theme_index(), style_pick);
-        lv_obj_remove_event_cb(b, style_pick);
-        lv_obj_add_event_cb(b, style_pick, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        lv_obj_set_width(b, 240);
-        lv_obj_align(b, LV_ALIGN_TOP_MID, 0, 108 + k * 66);
-    }
-}
-
 /* ================= games: a list of its own in the menu ================= */
 
 static void games_go(void *id) { shell_open(id); }
@@ -2276,7 +2085,6 @@ const app_t apps[] = {
     {.id = "clock", .name = "Часы", .icon = ICON_CLOCK, .color = 0x0091FF, .open = clock_open, .close = clock_close},
     {.id = "care", .name = "Пип", .icon = ICON_PIP, .color = 0x00DAC3, .open = care_open, .close = care_close},
     {.id = "qr", .name = "Quick QR", .icon = ICON_QR, .color = 0x48484A, .open = qr_open, .close = qr_close, .awake = true},
-    {.id = "noise", .name = "Шумомер", .icon = ICON_NOISE, .color = 0x34C759, .open = nz_open, .close = nz_close, .awake = true},
     {.id = "badge", .name = "Бейдж", .icon = ICON_BADGE, .color = 0x6D7CFF, .open = badge_open, .button = badge_button, .awake = true},
     {.id = "timer", .name = "Таймер", .icon = ICON_TIMER, .color = 0xFF9230, .open = timer_open, .close = timer_close,
      .button = timer_button, .awake = true},
@@ -2284,7 +2092,6 @@ const app_t apps[] = {
      .button = sw_button, .awake = true},
     {.id = "torch", .name = "Фонарик", .icon = ICON_TORCH, .color = 0xFFD600, .open = torch_open, .awake = true},
     {.id = "games", .name = "Игры", .icon = ICON_GAME, .color = 0xDB34F2, .open = games_open},
-    {.id = "style", .name = "Стиль", .icon = ICON_THEME, .color = 0x3CD3FE, .open = style_open, .button = style_button},
     {.id = "notify", .name = "Уведомления", .icon = ICON_BELL, .color = 0xFF375F, .open = phone_notify_open, .close = phone_notify_close,
      .button = phone_notify_button, .vertical = true},
     {.id = "music", .name = "Музыка", .icon = ICON_MUSIC, .color = 0xFF375F, .open = phone_music_open, .close = phone_music_close,
@@ -2292,9 +2099,6 @@ const app_t apps[] = {
     {.id = "camera", .name = "Камера", .icon = ICON_CAMERA, .color = 0x30D158, .open = phone_camera_open, .close = phone_camera_close,
      .button = phone_camera_button, .awake = true},
     {.id = "bt", .name = "Bluetooth", .icon = ICON_BT, .color = 0x0A84FF, .open = phone_bt_open, .close = phone_bt_close},
-    {.id = "remote", .name = "Пульт", .icon = ICON_REMOTE, .color = 0x5E5CE6, .open = phone_remote_open, .close = phone_remote_close,
-     .button = phone_remote_button,
-     .button_up = phone_remote_button_up, .imu = phone_remote_imu, .gyro = phone_remote_gyro, .awake = true},
     /* the games, listed by "games" and not in the menu */
     {.id = "ball", .name = "Шарик", .icon = ICON_GAME, .color = 0xDB34F2, .open = game_open, .close = game_close, .imu = game_imu,
      .button = game_button, .group = "games"},

@@ -90,10 +90,9 @@ advertising as a HID keyboard "Pip"; ANCS notifications/calls, AMS music, CTS ti
 Three connections: the phone, the debug page (whoever writes the debug service within 4 s is the page) and a computer
 (it bonds without ANCS/AMS; known computers' addresses are kept in NVS). The computer gets a second HID service,
 appended last so the iPhone's cached handles stay valid: mouse + keyboard + media keys, but its report map holds the
-keyboard only for the computer's connection (iOS hides its on-screen keyboard if it sees one). Remote app: top =
-Page Down, bottom tap = Page Up, bottom held + tilt = wheel (`WHEEL_SIGN` assumes macOS natural scrolling), a finger
-held + the gyroscope = pointer, a tap = click. The music app sends media keys to the computer when one is connected
-(a tap switches to the iPhone). The bottom key's release reaches apps as `shell_button_up` (`.button_up`).
+keyboard only for the computer's connection (iOS hides its on-screen keyboard if it sees one). The music app sends
+media keys to the computer when one is connected (a tap switches to the iPhone). The bottom key's release reaches
+apps as `shell_button_up` (`.button_up`).
 In the sim the computer is `fakephone.c` too (event `X0/1/2`, `B<s>` holds the bottom key; the status ends with
 `host=… nexts=… prevs=… clicks=… mx=… my=… scroll=… media=…`).
 

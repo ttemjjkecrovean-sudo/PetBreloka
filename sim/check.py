@@ -215,7 +215,7 @@ for name, axis in (("yes", 1), ("no", 0)):
 
 # apps: navigation with a finger and the side buttons
 flick0 = "0.5:d360,240 0.6:m300,240 0.7:m200,240 0.75:u"
-flick = "0.01:H0 " + flick0  # Тишина (hidden in the Style app) keeps the honeycomb tests
+flick = "0.01:H0 " + flick0  # Тишина (hidden) keeps the honeycomb tests
 _, st = run(flick, 1.2)
 ok &= check("quick flick on Pip -> menu (not petting)", st["screen"] == "menu" and st["reaction"] != "pet", st)
 _, st = run(flick + " 1.2:d233,233 1.25:u", 1.8)
@@ -245,13 +245,13 @@ ok &= check("1-minute timer rings: back to Pip, surprised", st["screen"] == "pip
 _, st = run("0.3:S 1.0:S 1.8:S 2.5:S 3.3:S 4.0:S", 4.5)
 ok &= check("shaken three times in a row -> dull for a while", st["mood"] == "dull" and st["reaction"] == "shaken", st)
 
-# themes: picked in the Style app, the list menu, and every app opening in every theme
-_, st = run("0.05:H3 0.2:ostyle 0.5:d233,194 0.55:u 0.9:P", 1.4)
-ok &= check("Style app (Диагностика): tap Приборка, top button applies -> theme 1", st["theme"] == "1" and st["screen"] == "menu", st)
-_, st = run("0.05:H1 0.2:ostyle 0.6:d233,200 0.65:u", 1.4)
-ok &= check("Style app (Приборка): tap Диагностика -> theme 3; Тишина and Apple are not offered", st["theme"] == "3" and st["screen"] == "menu", st)
-_, st = run("0.2:ostyle 0.6:d233,200 0.65:u 1.2:ostyle 1.5:d233,194 1.55:u 1.9:P 2.5:P", 3.0)
-ok &= check("style back and forth from inside the Style app, then the menu opens the app in focus again", st["theme"] == "1" and st["screen"] == "style", st)
+# themes: H events (the panel still sets the theme), the list menu, and every app opening in every theme
+_, st = run("0.05:H3", 0.4)
+ok &= check("H3 -> theme 3 Диагностика", st["theme"] == "3", st)
+_, st = run("0.05:H1", 0.4)
+ok &= check("H1 -> theme 1 Приборка", st["theme"] == "1", st)
+_, st = run("0.05:H3 0.2:H1", 0.6)
+ok &= check("theme back and forth with H, then the menu still opens", st["theme"] == "1", st)
 _, st = run("0.3:P", 0.8)
 ok &= check("Приборка is the default style", st["theme"] == "1", st)
 _, st = run("0.1:H1 " + flick0 + " 1.2:d233,233 1.25:u", 1.8)
@@ -260,7 +260,7 @@ _, st = run("0.1:H1 " + flick0 + " 1.2:d233,300 1.25:m233,260 1.3:m233,244 1.6:u
 ok &= check("list menu: drag up a row, hold, let go, tap the middle -> care", st["screen"] == "care", st)
 _, st = run("0.1:H3 0.2:P 0.5:d233,330 0.53:m233,280 0.56:m233,230 0.59:m233,180 0.6:u 2.2:P", 2.6)
 ok &= check("list menu: a flick coasts several rows and lands on one", st["screen"] not in ("menu", "clock", "care", "qr"), st)
-app_ids = ["bt", "clock", "care", "qr", "noise", "badge", "games", "xo", "eight", "coin", "dice", "maze", "timer", "stopwatch", "torch", "ball", "style", "notify", "music", "camera", "remote"]
+app_ids = ["bt", "clock", "care", "qr", "badge", "games", "xo", "eight", "coin", "dice", "maze", "timer", "stopwatch", "torch", "ball", "notify", "music", "camera"]
 # the maze: the physics on its own (perfect mazes, a steered ball gets out, nothing shakes it through a wall), then the app
 r = subprocess.run([os.path.join(os.path.dirname(sim), "maze_test")], capture_output=True, text=True)
 ok &= check("maze: perfect mazes, a steered ball gets out, never through a wall (maze_test)", r.returncode == 0, r.stderr.strip())
@@ -335,50 +335,11 @@ _, st = run("0.1:H3 0.2:L2 0.4:ocamera 0.8:P", 4.2)
 ok &= check("phone: camera, top button, 3 s countdown -> one shot", st["shots"] == "1" and st["screen"] == "camera", st)
 _, st = run("0.1:H3 0.2:L2 0.4:ocamera 0.8:P 1.5:B", 4.2)
 ok &= check("phone: camera, bottom button cancels the countdown", st["shots"] == "0", st)
-# the slide remote: a computer pairs like the phone does, the buttons turn slides, a held finger aims the pointer
-_, st = run("0.1:H1 0.3:oremote", 0.8)
-ok &= check("remote without a computer: shows how to pair, the computer gets nothing", st["screen"] == "remote" and st["host"] == "off", st)
-_, st = run("0.1:H1 0.3:oremote 0.6:P", 1.0)
-ok &= check("remote without a computer: a button goes back to the menu, nothing is sent", st["screen"] == "menu" and st["clicks"] == "0", st)
+# a computer still pairs like the phone does (music uses the link)
 _, st = run("0.1:H3 0.2:X1", 0.6)
-ok &= check("remote: a computer asks to pair -> the code on top", st["screen"] == "pair" and st["host"] == "pairing", st)
+ok &= check("computer: a computer asks to pair -> the code on top", st["screen"] == "pair" and st["host"] == "pairing", st)
 _, st = run("0.1:H3 0.2:X1 0.5:P", 0.9)
-ok &= check("remote: top button confirms the code -> the computer is on", st["host"] == "on" and st["screen"] == "pip", st)
-_, st = run("0.1:H1 0.1:X2 0.3:oremote 0.6:P 0.9:P 1.2:B", 1.6)
-ok &= check("remote: top button twice -> Page Down twice, bottom -> Page Up, no clicks, stays in the app",
-            (st["nexts"], st["prevs"], st["clicks"], st["screen"]) == ("2", "1", "0", "remote"), st)
-_, st = run("0.1:H1 0.1:X2 0.3:oremote 0.5:B1.2 0.6:g20,0,0 1.6:g0,0,0", 2.0)
-ok &= check("remote: bottom held, Pip raised -> the page scrolls down, no Page Up", int(st["scroll"]) >= 5 and st["prevs"] == "0", st)
-_, st = run("0.1:H1 0.1:X2 0.3:oremote 0.5:B1.2 0.6:g-20,0,0 1.6:g0,0,0", 2.0)
-ok &= check("remote: bottom held, Pip lowered -> the page scrolls up", int(st["scroll"]) <= -5 and st["prevs"] == "0", st)
-_, st = run("0:a0,0,1 0.1:H1 0.1:X2 0.3:oremote 0.5:B1.2 0.6:g20,0,0 1.6:g0,0,0", 2.0)
-ok &= check("remote: flat in the palm, bottom held, top edge raised -> scrolls down too", int(st["scroll"]) >= 5, st)
-_, st = run("0.1:H1 0.1:X2 0.3:oremote 0.5:B1.2", 2.0)
-ok &= check("remote: bottom held still -> nothing at all (no Page Up, no scroll)", (st["prevs"], st["scroll"]) == ("0", "0"), st)
-_, st = run("0.1:H1 0.1:X2 0.3:oremote 0.5:B0.15 0.55:g20,0,0 0.9:g0,0,0", 1.2)
-ok &= check("remote: a quick press while the hand moves is still Page Up, not a scroll", (st["prevs"], st["scroll"]) == ("1", "0"), st)
-_, st = run("0.1:H1 0.1:X2 0.3:oremote 0.5:d233,233 0.6:g0,-30,0 1.6:g0,0,0 1.9:u", 2.2)
-ok &= check("remote: finger held, turn right -> the pointer goes right, no click", int(st["mx"]) > 300 and abs(int(st["my"])) < 20 and st["clicks"] == "0", st)
-_, st = run("0.1:H1 0.1:X2 0.3:oremote 0.5:d233,233 0.6:g20,0,0 1.6:g0,0,0 1.9:u", 2.2)
-ok &= check("remote: finger held, tip up -> the pointer goes up", int(st["my"]) < -200 and abs(int(st["mx"])) < 20, st)
-_, st = run("0:a0,0,1 0.1:H1 0.1:X2 0.3:oremote 0.5:d233,233 0.6:g0,0,-30 1.6:g0,0,0 1.9:u", 2.2)
-ok &= check("remote: flat in the palm, turned right about the vertical (z) -> the pointer goes right too", int(st["mx"]) > 300 and abs(int(st["my"])) < 20, st)
-_, st = run("0:a0,0,1 0.1:H1 0.1:X2 0.3:oremote 0.5:d233,233 0.6:g20,0,0 1.6:g0,0,0 1.9:u", 2.2)
-ok &= check("remote: flat in the palm, top edge tipped up -> the pointer goes up", int(st["my"]) < -200 and abs(int(st["mx"])) < 20, st)
-_, st = run("0.1:H1 0.1:X2 0.3:oremote 0.4:g5,-4,3 2.4:d233,233 2.5:g5,-4,3 3.5:u", 3.8)
-ok &= check("remote: the gyroscope's steady drift is learnt while no finger is down", abs(int(st["mx"])) < 40 and abs(int(st["my"])) < 40, st)
-_, st = run("0.1:H1 0.1:X2 0.3:oremote 0.6:g0,-30,0 1.6:g0,0,0", 1.9)
-ok &= check("remote: no finger, no pointer (the hand can wave freely)", st["mx"] == "0" and st["my"] == "0", st)
-_, st = run("0.1:H1 0.1:X2 0.3:oremote 0.6:d233,233 0.7:u", 1.0)
-ok &= check("remote: a short tap clicks", st["clicks"] == "1", st)
-_, st = run("0.1:H1 0.1:X2 0.3:oremote 0.6:d233,233 0.65:u 0.75:d233,233 0.8:u", 1.2)
-ok &= check("remote: a double tap is a double click, no drag", (st["clicks"], st["drags"]) == ("2", "0"), st)
-_, st = run("0.1:H1 0.1:X2 0.3:oremote 0.6:d233,233 0.65:u 0.75:d233,233 1.1:g0,-30,0 1.8:g0,0,0", 2.0)
-ok &= check("remote: tap, then hold and turn -> a drag: the button held while the pointer moves", (st["clicks"], st["drags"], st["held"]) == ("0", "1", "1") and int(st["mx"]) > 150, st)
-_, st = run("0.1:H1 0.1:X2 0.3:oremote 0.6:d233,233 0.65:u 0.75:d233,233 1.1:g0,-30,0 1.8:g0,0,0 1.9:u", 2.2)
-ok &= check("remote: the finger lifted ends the drag (the button let go)", (st["drags"], st["held"]) == ("1", "0"), st)
-_, st = run("0.1:H1 0.1:X2 0.3:oremote 0.6:d233,150 0.65:m233,250 0.7:m233,350 0.75:u", 1.4)
-ok &= check("remote: swipe down leaves the app", st["screen"] != "remote", st)
+ok &= check("computer: top button confirms the code -> the computer is on", st["host"] == "on" and st["screen"] == "pip", st)
 # the music app on a computer: the same gestures as media keys; with the phone here too a tap picks which one
 _, st = run("0.1:H1 0.1:X2 0.3:omusic 0.6:P", 1.0)
 ok &= check("music on a computer: top button -> play/pause media key", st["media"] == "play_pause" and st["screen"] == "music", st)
@@ -398,10 +359,6 @@ for t in range(4):
     img, st = run(f"0.1:H{t} 0.1:X2 0.3:omusic", 0.8, "th")
     lit = sum(1 for y in range(0, 466, 6) for x in range(0, 466, 6) if abs(img.getpixel((x, y)) - img.getpixel((233, 8))) > 40)
     ok &= check(f"theme {t}: music on a computer draws", st["screen"] == "music" and lit > 20, (st["screen"], lit))
-for t in range(4):
-    img, st = run(f"0.1:H{t} 0.1:X2 0.3:oremote", 0.8, "th")
-    lit = sum(1 for y in range(0, 466, 6) for x in range(0, 466, 6) if abs(img.getpixel((x, y)) - img.getpixel((233, 8))) > 40)
-    ok &= check(f"theme {t}: the remote draws its pad with a computer on", st["screen"] == "remote" and lit > 20, (st["screen"], lit))
 for t in (0, 2):
     bad = []
     for a in ("notify", "music", "camera"):

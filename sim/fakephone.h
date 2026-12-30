@@ -8,4 +8,4 @@ void fake_phone(char kind, int arg);
 const char *fake_phone_last(void); /* the last command the keychain sent, "" if none */
 int fake_phone_shots(void);        /* photos taken with the shutter */
 void fake_host(int arg);              /* the fake computer: 0 gone, 1 asks to pair, 2 paired and back */
-const char *fake_host_report(void); /* "host=on clicks=.. prevs=.. mx=.. my=..": what the remote sent it */
+const char *fake_host_report(void); /* "host=on ... media=..": what the computer link received */

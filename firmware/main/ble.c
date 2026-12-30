@@ -7,7 +7,7 @@
    Pip is also a tiny Bluetooth keyboard with two media keys (HID): iOS lists keyboards in Settings -> Bluetooth
    (a plain BLE device it would not show), and "volume up" is the Camera app's shutter.
    To a computer Pip is a mouse, page keys and media keys (a second HID service, last in the table so the iPhone's
-   cached handles stay put): the remote app and the music app. Its report map has the keyboard only for the computer's
+   cached handles stay put): the music app sends the media keys. Its report map has the keyboard only for the computer's
    connection; the phone reads a mouse alone, or iOS would hide its on-screen keyboard. Connections: the phone, the debug
    page and a computer; a second one that asks for encryption is the computer, a first one that turns out to have
    neither notifications nor music is a computer too, and a computer once seen is known by its address.
@@ -404,7 +404,7 @@ static void step(void)
                 ble_npl_callout_reset(&again, ble_npl_time_ms_to_ticks32(2000));
                 return;
             }
-            if (!b.ns && !b.eu && !b.is_phone) { /* no notifications and no music: a computer, for the remote; the phone's place is free */
+            if (!b.ns && !b.eu && !b.is_phone) { /* no notifications and no music: a computer; the phone's place is free */
                 uint16_t c = b.conn;
                 b = (typeof(b)){.own_addr = b.own_addr, .conn = BLE_HS_CONN_HANDLE_NONE};
                 ui(ui_link_off, NULL);
@@ -555,7 +555,7 @@ static void key(uint8_t bits) /* press, then release */
     ble_gatts_notify_custom(b.conn, report_handle, ble_hs_mbuf_from_flat(&up, 1));
 }
 
-/* ---------- the computer: the remote's pages, pointer and scroll, the music app's media keys ---------- */
+/* ---------- the computer: the music app's media keys (page keys and the pointer stay unused) ---------- */
 static void ui_host_on(void *a) { (void)a; phone_host(HOST_ON, 0); }
 static void ui_host_off(void *a) { (void)a; phone_host(HOST_OFF, 0); }
 static void ui_host_pair(void *a) { phone_host(HOST_PAIRING, *(uint32_t *)a); }
@@ -577,7 +577,7 @@ static void host_remember(uint16_t conn) { addr_add(conn, hosts, &hosts_n, "host
 static void host_take(uint16_t conn)
 {
     host_conn = conn;
-    ESP_LOGI(TAG, "a computer connected: Pip is its remote");
+    ESP_LOGI(TAG, "a computer connected");
     host_remember(conn); /* next time it is known at once, before it reads the report map */
     /* 7.5..15 ms between packets: a pointer that keeps up with the hand */
     struct ble_gap_upd_params p = {.itvl_min = 6, .itvl_max = 12, .latency = 0, .supervision_timeout = 400};
@@ -621,7 +621,7 @@ static int clamp127(int v) { return v > 127 ? 127 : v < -127 ? -127 : v; }
 
 static int held; /* the mouse buttons held for a drag */
 
-static void host_cmd(int what, int dx, int dy) /* from the UI: the remote and the music apps */
+static void host_cmd(int what, int dx, int dy) /* from the UI: the music app's media keys */
 {
     if (host_conn == BLE_HS_CONN_HANDLE_NONE || !mouse_handle) return;
     switch (what) {

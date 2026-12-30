@@ -19,7 +19,7 @@
                  K<knob>=<v>    set a mood-tree knob (pet_knobs[] in ui/pet.c), e.g. Kmeet_shy=1
                  R[name]        a rare card now (stoned or pinkeye; random without a name)
                  L<0|1|2> N C<0|1> M<0|1>  the fake iPhone: link off/pairing/on, a notification, a call, music
-                 X<0|1|2>       a fake computer for the remote: gone, asks to pair, paired and back
+                 X<0|1|2>       a fake computer: gone, asks to pair, paired and back
                  g<gx>,<gy>,<gz> gyroscope, deg/s, device axes, held until changed
                  Z              "Обновление" on top: the panel is about to flash
                  E<0|1>         energy saving off/on
