@@ -60,13 +60,9 @@ class FlasherApp:
         frm.columnconfigure(1, weight=1)
         frm.rowconfigure(3, weight=1)
 
-        self.append_log("Файлы прошивки лежат рядом с этой программой.")
+        self.append_log("При нажатии «Залить» программа скачает свежую прошивку и проверит её.")
         self.append_log("Пишутся четыре части по своим адресам, питомец и настройки сохраняются.")
-        errors = flash_core.check_firmware()
-        if errors:
-            for err in errors:
-                self.append_log(err)
-            self.status_var.set("Рядом с программой нет нужных файлов прошивки.")
+        self.append_log("Для скачивания нужен интернет. Если сети нет, подойдёт уже сохранённая копия.")
         self.refresh_ports()
         self.root.after(80, self._drain_log)
 
@@ -128,12 +124,6 @@ class FlasherApp:
     def on_flash(self) -> None:
         if self.busy:
             return
-        errors = flash_core.check_firmware()
-        if errors:
-            for err in errors:
-                self.append_log(err)
-            self.status_var.set("Нет файлов прошивки рядом с программой.")
-            return
 
         self.refresh_ports()
         device = self._selected_device()
@@ -147,13 +137,22 @@ class FlasherApp:
         self.busy = True
         self.flash_btn.configure(state=tk.DISABLED)
         self.refresh_btn.configure(state=tk.DISABLED)
-        self.status_var.set("Заливаю… не отключайте кабель.")
-        self.append_log(f"Пишу прошивку в {picked.device}")
+        self.status_var.set("Скачиваю прошивку…")
+        self.append_log("Скачиваю прошивку…")
         thread = threading.Thread(target=self._flash_worker, args=(picked.device,), daemon=True)
         thread.start()
 
     def _flash_worker(self, device: str) -> None:
         try:
+            source = flash_core.prepare_firmware(log=self.log_from_thread)
+            if source == "local":
+                self.root.after(0, lambda: self.status_var.set("Сети нет, пишу локальную копию…"))
+            else:
+                self.root.after(0, lambda: self.status_var.set("Проверяю файлы…"))
+            self.log_from_thread("Проверяю файлы перед записью…")
+            self.root.after(0, lambda: self.status_var.set("Заливаю… не отключайте кабель."))
+            self.log_from_thread("Заливаю прошивку…")
+            self.log_from_thread(f"Пишу прошивку в {device}")
             code = flash_core.run_flash(device, log=self.log_from_thread, dry_run=False)
             if code == 0:
                 self.log_from_thread("Готово. Если экран не ожил, нажмите верхнюю кнопку или переподключите кабель.")
