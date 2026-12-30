@@ -3,6 +3,7 @@
 #include "net.h"
 #include "prefs.h"
 #include "esp_event.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
@@ -10,7 +11,7 @@
 #include <string.h>
 
 static const char *TAG = "wifi";
-static bool stack_ready, radio_on, radio_failed, scanning, connecting, connected;
+static bool stack_ready, wifi_inited, handlers_on, radio_on, radio_failed, scanning, scan_pending, connecting, connected;
 static char cur_ssid[33], cur_ip[16], note[48], want_ssid[33], want_pass[65];
 static int cur_rssi;
 static wifi_ap_t found[WIFI_SCAN_MAX];
@@ -66,11 +67,12 @@ static void join_now(const char *ssid, const char *pass)
     memcpy(cfg.sta.ssid, ssid, strnlen(ssid, sizeof cfg.sta.ssid - 1));
     if (pass) memcpy(cfg.sta.password, pass, strnlen(pass, sizeof cfg.sta.password - 1));
     cfg.sta.threshold.authmode = pass && pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
-    connecting = true, connected = false, cur_ip[0] = 0;
+    connecting = true, connected = false, scan_pending = false, cur_ip[0] = 0;
     snprintf(cur_ssid, sizeof cur_ssid, "%s", ssid);
     snprintf(want_ssid, sizeof want_ssid, "%s", ssid);
     snprintf(want_pass, sizeof want_pass, "%s", pass ? pass : "");
     set_note("подключается");
+    if (scanning) esp_wifi_scan_stop(), scanning = false;
     esp_wifi_disconnect();
     if (esp_wifi_set_config(WIFI_IF_STA, &cfg) != ESP_OK || esp_wifi_connect() != ESP_OK) {
         connecting = false;
@@ -78,27 +80,53 @@ static void join_now(const char *ssid, const char *pass)
     }
 }
 
+static void scan_collect(void)
+{
+    uint16_t n = 0;
+    found_n = 0;
+    if (esp_wifi_scan_get_ap_num(&n) != ESP_OK) {
+        esp_wifi_clear_ap_list();
+        return;
+    }
+    if (n > WIFI_SCAN_MAX) n = WIFI_SCAN_MAX;
+    wifi_ap_record_t rec[WIFI_SCAN_MAX];
+    if (esp_wifi_scan_get_ap_records(&n, rec) != ESP_OK) return;
+    for (int i = 0; i < n && found_n < WIFI_SCAN_MAX; i++) {
+        if (!rec[i].ssid[0]) continue;
+        wifi_ap_t *a = &found[found_n++];
+        memset(a, 0, sizeof *a);
+        copy32(a->ssid, (char *)rec[i].ssid);
+        a->rssi = rec[i].rssi;
+        a->lock = rec[i].authmode != WIFI_AUTH_OPEN;
+    }
+}
+
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     (void)arg;
     if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
-        uint16_t n = WIFI_SCAN_MAX;
-        wifi_ap_record_t rec[WIFI_SCAN_MAX];
-        found_n = 0;
-        if (esp_wifi_scan_get_ap_records(&n, rec) == ESP_OK) {
-            for (int i = 0; i < n && found_n < WIFI_SCAN_MAX; i++) {
-                if (!rec[i].ssid[0]) continue;
-                wifi_ap_t *a = &found[found_n++];
-                memset(a, 0, sizeof *a);
-                copy32(a->ssid, (char *)rec[i].ssid);
-                a->rssi = rec[i].rssi;
-                a->lock = rec[i].authmode != WIFI_AUTH_OPEN;
-            }
+        wifi_event_sta_scan_done_t *done = data;
+        if (done && done->status) {
+            found_n = 0;
+            scanning = false;
+            set_note("поиск не начался");
+            esp_wifi_clear_ap_list();
+            ESP_LOGE(TAG, "scan failed: %lu", (unsigned long)done->status);
+            return;
         }
+        scan_collect();
         scanning = false;
+        if (!found_n) set_note("");
         ESP_LOGI(TAG, "scan: %d networks", found_n);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         connected = false, cur_ip[0] = 0, cur_rssi = 0;
+        if (scan_pending) {
+            scan_pending = false;
+            wifi_scan_config_t cfg = {.show_hidden = false, .scan_type = WIFI_SCAN_TYPE_ACTIVE};
+            if (esp_wifi_scan_start(&cfg, false) != ESP_OK) scanning = false, set_note("поиск не начался");
+            return;
+        }
+        if (scanning) return; /* a scan drops the join; that is not a failed password */
         if (connecting) connecting = false, set_note("не удалось подключиться");
         else if (radio_on && cred.ssid[0]) set_note("сеть пропала");
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
@@ -124,25 +152,81 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
 static bool wifi_stack(void)
 {
     if (stack_ready) return true;
-    if (esp_netif_init() != ESP_OK) return false;
+    esp_err_t err = esp_netif_init();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "esp_netif_init: %s", esp_err_to_name(err));
+        return false;
+    }
     esp_err_t loop = esp_event_loop_create_default();
-    if (loop != ESP_OK && loop != ESP_ERR_INVALID_STATE) return false;
-    sta = esp_netif_create_default_wifi_sta();
-    if (!sta) return false;
-    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    if (esp_wifi_init(&cfg) != ESP_OK) return false;
+    if (loop != ESP_OK && loop != ESP_ERR_INVALID_STATE) {
+        ESP_LOGE(TAG, "event loop: %s", esp_err_to_name(loop));
+        return false;
+    }
+    if (!sta) sta = esp_netif_create_default_wifi_sta();
+    if (!sta) {
+        ESP_LOGE(TAG, "no station netif");
+        return false;
+    }
+    if (!wifi_inited) {
+        wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+        err = esp_wifi_init(&cfg);
+        if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+            ESP_LOGE(TAG, "esp_wifi_init: %s", esp_err_to_name(err));
+            return false;
+        }
+        wifi_inited = true;
+    }
     if (esp_wifi_set_storage(WIFI_STORAGE_RAM) != ESP_OK) return false;
     if (esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK) return false;
-    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi, NULL);
-    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_wifi, NULL);
-    cred_load();
+    if (!handlers_on) {
+        esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi, NULL);
+        esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_wifi, NULL);
+        handlers_on = true;
+        cred_load();
+    }
     stack_ready = true;
+    return true;
+}
+
+static bool scan_launch(void)
+{
+    wifi_scan_config_t cfg = {.show_hidden = false, .scan_type = WIFI_SCAN_TYPE_ACTIVE};
+    esp_err_t err = esp_wifi_scan_start(&cfg, false);
+    if (err != ESP_OK) ESP_LOGE(TAG, "scan start: %s", esp_err_to_name(err));
+    return err == ESP_OK;
+}
+
+static bool scan_start_now(void)
+{
+    scan_pending = false;
+    wifi_scan_config_t cfg = {.show_hidden = false, .scan_type = WIFI_SCAN_TYPE_ACTIVE};
+    esp_err_t err = esp_wifi_scan_start(&cfg, false);
+    if (err == ESP_OK) return true;
+    ESP_LOGW(TAG, "scan start: %s", esp_err_to_name(err));
+    if (err != ESP_ERR_WIFI_STATE) return false;
+    /* still connecting: drop that join and start the scan after the disconnect */
+    connecting = false;
+    scan_pending = true;
+    esp_err_t disc = esp_wifi_disconnect();
+    if (disc == ESP_ERR_WIFI_NOT_CONNECT) {
+        scan_pending = false;
+        return scan_launch();
+    }
+    if (disc != ESP_OK) {
+        scan_pending = false;
+        ESP_LOGE(TAG, "scan disconnect: %s", esp_err_to_name(disc));
+        return false;
+    }
     return true;
 }
 
 void wifi_apply(bool on)
 {
     if (on) {
+        ESP_LOGI(TAG, "before start: internal=%u dma=%u largest_dma=%u",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
         if (!wifi_stack()) {
             ESP_LOGE(TAG, "Wi-Fi stack did not start");
             radio_failed = true;
@@ -157,6 +241,7 @@ void wifi_apply(bool on)
                 prefs_wifi_report(2);
                 return;
             }
+            /* BLE is already on: keep the station awake enough to scan beside it */
             esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
             radio_on = true;
             radio_failed = false;
@@ -166,7 +251,7 @@ void wifi_apply(bool on)
         prefs_wifi_report(1);
     } else {
         if (radio_on) {
-            scanning = connecting = connected = false;
+            scanning = scan_pending = connecting = connected = false;
             esp_wifi_stop();
             radio_on = false;
             cur_ip[0] = 0;
@@ -197,10 +282,13 @@ static void wifi_query(wifi_page_t *s)
 static void wifi_act(int what)
 {
     if (what == WIFI_SCAN) {
-        if (!radio_on) return;
+        if (!radio_on) {
+            if (prefs_wifi()) wifi_apply(true);
+            if (!radio_on) { set_note(radio_failed ? "радио не запустилось" : "включите Wi-Fi в настройках"); return; }
+        }
         scanning = true, found_n = 0;
-        wifi_scan_config_t cfg = {.show_hidden = false};
-        if (esp_wifi_scan_start(&cfg, false) != ESP_OK) scanning = false, set_note("поиск не начался");
+        set_note("");
+        if (!scan_start_now()) scanning = false, set_note("поиск не начался");
         return;
     }
     if (what == WIFI_RECONNECT) {

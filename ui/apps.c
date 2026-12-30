@@ -1450,10 +1450,10 @@ static void sets_wifi(lv_event_t *e) { (void)e; prefs_set_wifi(!prefs_wifi()); s
 
 static void sets_row(lv_obj_t *scr, int y, const char *name, lv_obj_t **val, lv_event_cb_t minus, lv_event_cb_t plus)
 {
-    th_text_at(scr, TH_TERMINAL ? th->tiny : th->small, th->dim, name, 70, y);
-    th_button_at(scr, 70, y + 26, 56, "-", false, minus);
+    th_text_at(scr, TH_TERMINAL ? th->tiny : th->small, th->dim, name, 96, y);
+    th_button_at(scr, 96, y + 26, 56, "-", false, minus);
     *val = th_text_at(scr, th->body, th->text, "", -1, y + 32);
-    th_button_at(scr, 340, y + 26, 56, "+", false, plus);
+    th_button_at(scr, 314, y + 26, 56, "+", false, plus);
 }
 
 static void settings_open(lv_obj_t *scr)
@@ -1464,15 +1464,15 @@ static void settings_open(lv_obj_t *scr)
         lv_obj_t *title = th_text(scr, th->body, th->text, "Настройки");
         lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 28);
     }
-    sets_row(scr, 62, TH_TERMINAL ? "громкость" : "Громкость", &sets.vol, sets_vol_down, sets_vol_up);
-    sets_row(scr, 132, TH_TERMINAL ? "яркость" : "Яркость", &sets.bright, sets_bright_down, sets_bright_up);
-    th_text_at(scr, TH_TERMINAL ? th->tiny : th->small, th->dim, TH_TERMINAL ? "bluetooth" : "Bluetooth", 70, 204);
-    sets.bt = th_text_at(scr, th->body, th->text, "", -1, 226);
-    th_button_at(scr, 133, 252, 200, TH_TERMINAL ? "вкл / выкл" : "Вкл / выкл", true, sets_bt);
-    th_text_at(scr, TH_TERMINAL ? th->tiny : th->small, th->dim, TH_TERMINAL ? "wi-fi" : "Wi-Fi", 70, 304);
-    sets.wifi = th_text_at(scr, th->body, th->text, "", -1, 326);
-    th_button_at(scr, 133, 352, 200, TH_TERMINAL ? "вкл / выкл" : "Вкл / выкл", true, sets_wifi);
-    if (TH_TERMINAL) th_footer(scr, TH_DOWN " назад", 408);
+    sets_row(scr, 58, TH_TERMINAL ? "громкость" : "Громкость", &sets.vol, sets_vol_down, sets_vol_up);
+    sets_row(scr, 124, TH_TERMINAL ? "яркость" : "Яркость", &sets.bright, sets_bright_down, sets_bright_up);
+    th_text_at(scr, TH_TERMINAL ? th->tiny : th->small, th->dim, TH_TERMINAL ? "bluetooth" : "Bluetooth", 96, 192);
+    sets.bt = th_text_at(scr, th->body, th->text, "", -1, 214);
+    th_button_at(scr, 133, 240, 200, TH_TERMINAL ? "вкл / выкл" : "Вкл / выкл", true, sets_bt);
+    th_text_at(scr, TH_TERMINAL ? th->tiny : th->small, th->dim, TH_TERMINAL ? "wi-fi" : "Wi-Fi", 96, 292);
+    sets.wifi = th_text_at(scr, th->body, th->text, "", -1, 314);
+    th_button_at(scr, 133, 340, 200, TH_TERMINAL ? "вкл / выкл" : "Вкл / выкл", true, sets_wifi);
+    if (TH_TERMINAL) th_footer(scr, TH_DOWN " назад", 400);
     sets_labels();
 }
 

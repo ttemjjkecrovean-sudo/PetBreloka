@@ -1228,10 +1228,10 @@ static void bt_show_status(void)
         }
         if (r) bt.rows[r][2] = NULL;
     }
-    bt.info = th_text_at(bt.scr, th->tiny, th_mute(), "", -1, 258);
-    th_button_at(bt.scr, 40, 292, 386, "найти", true, bt_open_list);
-    th_button_at(bt.scr, 40, 344, 212, "переподключить", true, bt_reconnect);
-    bt.forget = th_button_at(bt.scr, 262, 344, 160, "забыть всё", false, bt_forget);
+    bt.info = th_text_at(bt.scr, th->tiny, th_mute(), "", -1, 244);
+    th_button_at(bt.scr, 88, 266, 290, "найти", true, bt_open_list);
+    th_button_at(bt.scr, 88, 312, 290, "переподключить", true, bt_reconnect);
+    bt.forget = th_button_at(bt.scr, 88, 358, 290, "забыть всё", false, bt_forget);
     bt_update(NULL);
 }
 
@@ -1242,8 +1242,8 @@ static void bt_show_list(void)
     th_header(bt.scr, "пип-01 // рядом", 36);
     bt.hint = th_text_at(bt.scr, th->tiny, th_mute(), "", -1, 68);
     bt.list = lv_obj_create(bt.scr);
-    lv_obj_set_size(bt.list, 340, 290);
-    lv_obj_set_pos(bt.list, 63, 96);
+    lv_obj_set_size(bt.list, 310, 290);
+    lv_obj_set_pos(bt.list, 78, 96);
     lv_obj_set_style_bg_opa(bt.list, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(bt.list, 0, 0);
     lv_obj_set_style_pad_all(bt.list, 0, 0);
@@ -1253,7 +1253,7 @@ static void bt_show_list(void)
     bt.n = s.n;
     for (int i = 0; i < s.n; i++) {
         lv_obj_t *row = lv_button_create(bt.list);
-        lv_obj_set_size(row, 330, 48);
+        lv_obj_set_size(row, 300, 48);
         lv_obj_set_pos(row, 0, i * 52);
         lv_obj_set_style_radius(row, th->radius, 0);
         lv_obj_set_style_shadow_width(row, 0, 0);

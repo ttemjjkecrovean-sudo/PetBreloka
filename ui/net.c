@@ -43,7 +43,9 @@ static void wifi_update(lv_timer_t *t)
         memcpy(wf.ap, s.ap, sizeof wf.ap);
         if (wf.hint) {
             if (!s.on) raw_label(wf.hint, "включите Wi-Fi в настройках");
+            else if (s.failed) raw_label(wf.hint, "радио не запустилось");
             else if (s.scanning) raw_label(wf.hint, "ищу сети...");
+            else if (s.note[0]) raw_label(wf.hint, s.note);
             else if (!s.n) raw_label(wf.hint, "сетей не видно");
             else raw_label(wf.hint, "нажмите сеть");
         }
@@ -172,10 +174,10 @@ static void wifi_show_status(void)
         lv_obj_t *l = wf.rows[r][1] = th_text_at(wf.scr, th->tiny, th->dim, "", 66, top[r] + 24);
         lv_obj_set_size(l, 340, lv_font_get_line_height(th->tiny)), lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
     }
-    wf.info = th_text_at(wf.scr, th->tiny, th_mute(), "", -1, 258);
-    th_button_at(wf.scr, 40, 292, 386, "сети", true, wifi_open_list);
-    th_button_at(wf.scr, 40, 344, 212, "переподключить", true, wifi_reconnect);
-    wf.forget = th_button_at(wf.scr, 262, 344, 160, "забыть сеть", false, wifi_forget);
+    wf.info = th_text_at(wf.scr, th->tiny, th_mute(), "", -1, 244);
+    th_button_at(wf.scr, 88, 266, 290, "сети", true, wifi_open_list);
+    th_button_at(wf.scr, 88, 312, 290, "переподключить", true, wifi_reconnect);
+    wf.forget = th_button_at(wf.scr, 88, 358, 290, "забыть сеть", false, wifi_forget);
     wifi_update(NULL);
 }
 
@@ -187,8 +189,8 @@ static void wifi_show_list(void)
     th_header(wf.scr, "пип-01 // сети", 36);
     wf.hint = th_text_at(wf.scr, th->tiny, th_mute(), "", -1, 68);
     wf.list = lv_obj_create(wf.scr);
-    lv_obj_set_size(wf.list, 340, 280);
-    lv_obj_set_pos(wf.list, 63, 96);
+    lv_obj_set_size(wf.list, 310, 280);
+    lv_obj_set_pos(wf.list, 78, 96);
     lv_obj_set_style_bg_opa(wf.list, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(wf.list, 0, 0);
     lv_obj_set_style_pad_all(wf.list, 0, 0);
@@ -199,7 +201,7 @@ static void wifi_show_list(void)
     memcpy(wf.ap, s.ap, sizeof wf.ap);
     for (int i = 0; i < s.n; i++) {
         lv_obj_t *row = lv_button_create(wf.list);
-        lv_obj_set_size(row, 330, 48);
+        lv_obj_set_size(row, 300, 48);
         lv_obj_set_pos(row, 0, i * 52);
         lv_obj_set_style_radius(row, th->radius, 0);
         lv_obj_set_style_shadow_width(row, 0, 0);
