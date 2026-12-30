@@ -191,22 +191,6 @@ _, st = run("0.2:T8 0.5:G", 1.0)
 ok &= check("bored, offered a game -> yes", st["reaction"] == "play" and st["mood"] == "yes", st)
 _, st = run("0.2:T8.5", 1.0)
 ok &= check("20:30 -> the evening palettes", st["why"].startswith("7.") and int(st["why"][2:]) >= 4, st)
-def xo(turns):  # endless noughts and crosses with Pip: each turn taps cells in this order, the first free one counts
-    ev, t = ["0.1:oxo"], 0.6
-    for pri in turns:
-        for c in map(int, pri):
-            ev += [f"{t:.2f}:d{137 + c % 3 * 96},{137 + c // 3 * 96}", f"{t + 0.02:.2f}:u"]
-            t += 0.04
-        t += 0.8
-    return run(" ".join(ev), round(t, 2))[1]
-games = {}
-for turns in (["715428360", "527461308", "380176542", "082634751"],
-              ["385761204", "508623174", "053426187", "843025716", "836427105", "128704356"]):
-    st = xo(turns)
-    games[st["reaction"]] = st
-    ok &= check(f"noughts and crosses: {st['reaction']} -> " + ("smug" if st["reaction"] == "won" else "no, then indignant"),
-                (st["reaction"], st["mood"], st["base"]) in (("won", "smug", "smug"), ("lost", "no", "indignant")), st)
-ok &= check("noughts and crosses: he both won and lost (if not, Pip's moves changed: pick new taps)", set(games) == {"won", "lost"}, games)
 # yes / no: the eyes swing up and down / side to side
 for name, axis in (("yes", 1), ("no", 0)):
     pos = [eyes(run(f"0:n{name}", 1.5 + i * 0.06, "sw")[0])[:2] for i in range(8)]
@@ -260,23 +244,35 @@ _, st = run("0.1:H1 " + flick0 + " 1.2:d233,300 1.25:m233,260 1.3:m233,244 1.6:u
 ok &= check("list menu: drag up a row, hold, let go, tap the middle -> care", st["screen"] == "care", st)
 _, st = run("0.1:H3 0.2:P 0.5:d233,330 0.53:m233,280 0.56:m233,230 0.59:m233,180 0.6:u 2.2:P", 2.6)
 ok &= check("list menu: a flick coasts several rows and lands on one", st["screen"] not in ("menu", "clock", "care", "qr"), st)
-app_ids = ["bt", "clock", "care", "qr", "badge", "games", "xo", "eight", "coin", "dice", "maze", "timer", "stopwatch", "torch", "ball", "notify", "music", "camera"]
-# the maze: the physics on its own (perfect mazes, a steered ball gets out, nothing shakes it through a wall), then the app
-r = subprocess.run([os.path.join(os.path.dirname(sim), "maze_test")], capture_output=True, text=True)
-ok &= check("maze: perfect mazes, a steered ball gets out, never through a wall (maze_test)", r.returncode == 0, r.stderr.strip())
-def blob(img):  # the ball: the only white thick enough for a 9x9 square (walls are 4-5 px)
-    w = lambda x, y: img.getpixel((x, y)) > 200
-    pts = [(x, y) for y in range(70, 400, 2) for x in range(70, 400, 2) if all(w(x + dx, y + dy) for dx in (-4, 0, 4) for dy in (-4, 0, 4))]
-    return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)) if pts else None
-held = "0:a0,0.6,0.8 0.1:H1 0.3:omaze"
-b0, b1 = blob(run(held, 0.9)[0]), blob(run(held + " 1.0:a0,0.9,0.43 2.0:a-0.4,0.82,0.4", 3.4)[0])
-ok &= check("maze: tilt down, then right -> the ball rolls down and right", b0 and b1 and b1[1] > b0[1] + 30 and b1[0] > b0[0] + 30, (b0, b1))
-_, st = run(held + " 1.0:P", 1.4)
-ok &= check("maze: top button deals a new one, stays in the app", st["screen"] == "maze", st)
+app_ids = ["bt", "wifi", "clock", "care", "qr", "badge", "games", "coin", "dice", "timer", "stopwatch", "torch", "notify", "music", "camera", "settings"]
 _, st = run("0.1:H1 0.3:ogames 0.8:B", 1.6)
 ok &= check("games in the list menu: bottom button goes back to the menu, not to Pip", st["screen"] == "menu", st)
 _, st = run("0.1:H1 0.3:odice 0.6:B", 1.4)
 ok &= check("back out of a game lands in the list menu (on the games)", st["screen"] == "menu", st)
+_, st = run("0.1:H1 0.3:ocoin", 0.9)
+ok &= check("coin still opens from the games group", st["screen"] == "coin", st)
+_, st = run("0.1:H1 0.3:osettings", 0.9)
+ok &= check("settings opens", st["screen"] == "settings", st)
+_, st = run("0.1:H1 0.3:osettings 0.6:d233,374 0.65:u", 1.1)
+ok &= check("settings Wi-Fi toggle stays on the settings screen", st["screen"] == "settings", st)
+_, st = run("0.1:H1 0.3:obt", 0.9)
+ok &= check("Bluetooth opens as the 12th menu app", st["screen"] == "bt", st)
+_, st = run("0.1:H1 0.3:owifi", 0.9)
+ok &= check("Wi-Fi opens as a menu app like Bluetooth", st["screen"] == "wifi", st)
+_, st = run("0.1:H1 0.3:owifi 0.6:d146,366 0.65:u", 1.1)
+ok &= check("Wi-Fi reconnect stays on the Wi-Fi screen", st["screen"] == "wifi", st)
+_, st = run("0.1:H1 0.3:owifi 0.6:d342,366 0.65:u 0.8:d342,366 0.85:u", 1.2)
+ok &= check("Wi-Fi forget-all style confirm stays on the Wi-Fi screen", st["screen"] == "wifi", st)
+_, st = run("0.1:H1 0.3:osettings 0.5:d233,374 0.55:u 0.7:B 0.9:owifi 1.1:d233,314 1.15:u", 1.5)
+ok &= check("Wi-Fi network list opens from the Wi-Fi screen", st["screen"] == "wifi", st)
+_, st = run("0.1:H1 0.3:osettings 0.5:d233,374 0.55:u 0.7:B 0.9:owifi 1.1:d233,314 1.15:u 1.4:d233,120 1.45:u", 1.8)
+ok &= check("picking an open Wi-Fi network returns to status", st["screen"] == "wifi", st)
+_, st = run("0.1:H1 0.3:osettings 0.5:d233,374 0.55:u 0.7:B 0.9:owifi 1.1:d233,314 1.15:u 1.4:d233,172 1.45:u", 1.8)
+ok &= check("a locked Wi-Fi network opens the password screen", st["screen"] == "wifi", st)
+_, st = run("0.1:H1 0.3:obt 0.6:d233,314 0.65:u", 1.1)
+ok &= check("Bluetooth device list opens from the Bluetooth screen", st["screen"] == "bt", st)
+_, st = run("0.1:H1 0.3:obt 0.6:d233,314 0.65:u 0.9:d233,224 0.95:u", 1.3)
+ok &= check("picking a nearby Bluetooth device returns to status", st["screen"] == "bt", st)
 _, st = run("0.1:L2 0.4:N", 0.9)
 ok &= check("a notification shows a banner (its text hidden by default)", st["screen"] == "banner", st)
 _, st = run("0.1:L2 0.3:onotify 0.6:d233,86 0.65:u 0.9:B 1.3:N", 1.7)

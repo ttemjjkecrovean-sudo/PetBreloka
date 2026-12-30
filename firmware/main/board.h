@@ -8,13 +8,17 @@ extern int tz_min;    /* local time zone, minutes east of UTC; the iPhone sets i
 
 void ble_start(void); /* the iPhone link: ANCS notifications and calls, AMS music, CTS time */
 void ble_quiet(bool quiet); /* every link down and no advertising (saving energy while asleep); false: back on air */
+void wifi_apply(bool on); /* station radio on or off; joins the saved network when there is one */
+void wifi_page_bind(void); /* the Wi-Fi menu page: status, scan, join, reconnect, forget */
 void batlog_dump(void (*out)(const char *)); /* the battery log as "@B seq uptime_s mV % flags lit%" rows, then "@B end" */
 void batlog_clear(void);
 
 void debug_start(void);
-void settings_save(void);       /* power, features, brightness, privacy into NVS */
+void settings_save(void);       /* power, features, brightness, privacy, volume into NVS */
 void settings_bright(int pct);  /* the panel's full brightness, 10..100 */
 int settings_brightness(void);
+void settings_vol(int pct);     /* speaker volume, 0..100 */
+int settings_volume(void);
 void debug_line(char *line);              /* a command line from the BLE debug link (queued for the debug task) */
 bool ble_debug_on(void);
 void ble_debug_send(const char *s, int n); /* to the BLE debug page */

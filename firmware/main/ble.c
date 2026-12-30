@@ -18,10 +18,12 @@
 #include "esp_random.h"
 #include "nvs.h"
 #include "host/ble_hs.h"
+#include "host/ble_hs_adv.h"
 #include "host/util/util.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "phone.h"
+#include "prefs.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 #include "shell.h"
@@ -875,6 +877,9 @@ static int gap_event(struct ble_gap_event *e, void *arg)
 
 /* As a keyboard (the HID service and the keyboard appearance) named Pip, which iOS lists in Settings -> Bluetooth;
    the scan response asks for ANCS. */
+static uint16_t central_conn = BLE_HS_CONN_HANDLE_NONE;
+static char central_name[24];
+
 /* ---------- the Bluetooth page (phone.c phone_bt_*): who is on which link, a reconnect, forgetting everyone ---------- */
 static void bt_peer(phone_bt_t *s, uint16_t c, int role)
 {
@@ -896,6 +901,8 @@ static void bt_query(phone_bt_t *s)
     bt_peer(s, dbg_conn, PEER_DEBUG); /* may be the computer's own link: Chrome on the same Mac */
     bt_peer(s, pending, PEER_UNKNOWN);
     bt_peer(s, pending2, PEER_UNKNOWN);
+    if (central_conn != BLE_HS_CONN_HANDLE_NONE) bt_peer(s, central_conn, PEER_NEARBY);
+    snprintf(s->nearby, sizeof s->nearby, "%s", central_name);
     s->advertising = ble_gap_adv_active();
     ble_store_util_count(BLE_STORE_OBJ_TYPE_OUR_SEC, &s->bonds);
 }
@@ -907,14 +914,149 @@ static void bt_act(int what)
         return;
     }
     /* forget everyone: every link down, every bond, and who was a phone or a computer */
-    const uint16_t cs[] = {b.conn, host_conn, dbg_conn, pending, pending2};
+    const uint16_t cs[] = {b.conn, host_conn, dbg_conn, pending, pending2, central_conn};
     for (unsigned i = 0; i < sizeof cs / sizeof cs[0]; i++)
         if (cs[i] != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(cs[i], BLE_ERR_REM_USER_CONN_TERM);
+    central_conn = BLE_HS_CONN_HANDLE_NONE, central_name[0] = 0;
     ble_store_clear();
     hosts_n = phones_n = 0;
     nvs_handle_t h;
     if (nvs_open("keypet", NVS_READWRITE, &h) == ESP_OK) nvs_erase_key(h, "hosts"), nvs_erase_key(h, "phones"), nvs_commit(h), nvs_close(h);
     ESP_LOGI(TAG, "forgot every bonded device");
+}
+
+/* ---------- scan and pick: nearby advertisers, plus the phones and computers we already know ---------- */
+static bool scanning;
+static phone_scan_t scan[BT_SCAN_MAX];
+static int scan_n;
+static ble_addr_t scan_addr[BT_SCAN_MAX];
+static char scan_note[64];
+
+static void addr_text(char *out, const ble_addr_t *a)
+{
+    snprintf(out, 18, "%02x:%02x:%02x:%02x:%02x:%02x", a->val[5], a->val[4], a->val[3], a->val[2], a->val[1], a->val[0]);
+}
+
+static int scan_find(const ble_addr_t *a)
+{
+    for (int i = 0; i < scan_n; i++)
+        if (!ble_addr_cmp(&scan_addr[i], a)) return i;
+    return -1;
+}
+
+static void scan_add_known(const ble_addr_t *list, int n, int kind)
+{
+    for (int i = 0; i < n && scan_n < BT_SCAN_MAX; i++) {
+        if (scan_find(&list[i]) >= 0) continue;
+        phone_scan_t *it = &scan[scan_n];
+        memset(it, 0, sizeof *it);
+        scan_addr[scan_n] = list[i];
+        addr_text(it->addr, &list[i]);
+        snprintf(it->name, sizeof it->name, "%s", kind == BT_KIND_PHONE ? "iphone" : "компьютер");
+        it->kind = kind, it->known = true, it->connectable = false;
+        scan_n++;
+    }
+}
+
+static int disc_event(struct ble_gap_event *e, void *arg)
+{
+    (void)arg;
+    if (e->type == BLE_GAP_EVENT_DISC) {
+        struct ble_hs_adv_fields f;
+        memset(&f, 0, sizeof f);
+        ble_hs_adv_parse_fields(&f, e->disc.data, e->disc.length_data);
+        int i = scan_find(&e->disc.addr);
+        if (i < 0 && scan_n < BT_SCAN_MAX) {
+            i = scan_n++;
+            memset(&scan[i], 0, sizeof scan[i]);
+            scan_addr[i] = e->disc.addr;
+            addr_text(scan[i].addr, &e->disc.addr);
+            scan[i].kind = BT_KIND_NEARBY;
+        }
+        if (i >= 0) {
+            scan[i].rssi = e->disc.rssi;
+            scan[i].connectable = e->disc.event_type == BLE_HCI_ADV_RPT_EVTYPE_ADV_IND || e->disc.event_type == BLE_HCI_ADV_RPT_EVTYPE_DIR_IND;
+            if (f.name && f.name_len) {
+                int n = f.name_len < 23 ? f.name_len : 23;
+                memcpy(scan[i].name, f.name, (size_t)n), scan[i].name[n] = 0;
+            }
+        }
+        return 0;
+    }
+    if (e->type == BLE_GAP_EVENT_DISC_COMPLETE) scanning = false;
+    return 0;
+}
+
+static int central_gap(struct ble_gap_event *e, void *arg)
+{
+    (void)arg;
+    if (e->type == BLE_GAP_EVENT_CONNECT) {
+        if (e->connect.status) {
+            central_conn = BLE_HS_CONN_HANDLE_NONE;
+            snprintf(scan_note, sizeof scan_note, "не удалось подключиться");
+            advertise();
+            return 0;
+        }
+        central_conn = e->connect.conn_handle;
+        if (central_conn < 8) since[central_conn] = esp_timer_get_time();
+        snprintf(scan_note, sizeof scan_note, "рядом на связи");
+        advertise();
+        return 0;
+    }
+    if (e->type == BLE_GAP_EVENT_DISCONNECT && e->disconnect.conn.conn_handle == central_conn) {
+        central_conn = BLE_HS_CONN_HANDLE_NONE, central_name[0] = 0;
+        advertise();
+    }
+    return 0;
+}
+
+static void scan_query(phone_scan_list_t *s)
+{
+    memset(s, 0, sizeof *s);
+    scan_add_known(phones, phones_n, BT_KIND_PHONE);
+    scan_add_known(hosts, hosts_n, BT_KIND_COMPUTER);
+    s->n = scan_n, s->scanning = scanning;
+    snprintf(s->note, sizeof s->note, "%s", scan_note);
+    memcpy(s->item, scan, sizeof scan[0] * (size_t)scan_n);
+}
+
+static void scan_start(void)
+{
+    scan_n = 0, scan_note[0] = 0;
+    scan_add_known(phones, phones_n, BT_KIND_PHONE);
+    scan_add_known(hosts, hosts_n, BT_KIND_COMPUTER);
+    if (!prefs_bt()) { snprintf(scan_note, sizeof scan_note, "Bluetooth выключен"); return; }
+    struct ble_gap_disc_params p = {.passive = 0, .filter_duplicates = 1};
+    int rc = ble_gap_disc(b.own_addr, BLE_HS_FOREVER, &p, disc_event, NULL);
+    scanning = rc == 0;
+    if (rc) snprintf(scan_note, sizeof scan_note, "поиск не начался");
+}
+
+static void scan_stop(void)
+{
+    if (ble_gap_disc_active()) ble_gap_disc_cancel();
+    scanning = false;
+}
+
+static void scan_pick(int i)
+{
+    if (i < 0 || i >= scan_n) return;
+    phone_scan_t *it = &scan[i];
+    if (it->kind == BT_KIND_PHONE) {
+        if (b.connected) ble_gap_terminate(b.conn, BLE_ERR_REM_USER_CONN_TERM);
+        snprintf(scan_note, sizeof scan_note, "iPhone подключается сам");
+        return;
+    }
+    if (it->kind == BT_KIND_COMPUTER) {
+        if (host_conn != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(host_conn, BLE_ERR_REM_USER_CONN_TERM);
+        snprintf(scan_note, sizeof scan_note, "компьютер ждёт связи");
+        return;
+    }
+    if (!it->connectable) { snprintf(scan_note, sizeof scan_note, "устройство не принимает связь"); return; }
+    scan_stop();
+    snprintf(central_name, sizeof central_name, "%s", it->name[0] ? it->name : it->addr);
+    int rc = ble_gap_connect(b.own_addr, &scan_addr[i], 8000, NULL, central_gap, NULL);
+    if (rc) snprintf(scan_note, sizeof scan_note, "нет места или отказ"), central_name[0] = 0;
 }
 
 static bool up, quiet; /* the host started; asleep in energy saving: off the air */
@@ -924,8 +1066,9 @@ void ble_quiet(bool q)
     if (!up) return;
     quiet = q;
     if (!q) { advertise(); ESP_LOGI(TAG, "awake: advertising again"); return; }
+    scan_stop();
     ble_gap_adv_stop();
-    const uint16_t cs[] = {b.conn, host_conn, dbg_conn, pending, pending2}; /* the iPhone reconnects by itself when we are back */
+    const uint16_t cs[] = {b.conn, host_conn, dbg_conn, pending, pending2, central_conn}; /* the iPhone reconnects by itself when we are back */
     for (unsigned i = 0; i < sizeof cs / sizeof cs[0]; i++)
         if (cs[i] != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(cs[i], BLE_ERR_REM_USER_CONN_TERM);
     ESP_LOGI(TAG, "asleep: Bluetooth off the air");
@@ -1011,6 +1154,7 @@ void ble_start(void)
     ble_store_config_init(); /* bonds in NVS: pair once */
     phone_on_command(command);
     phone_on_bt(bt_query, bt_act);
+    phone_on_scan(scan_query, scan_start, scan_stop, scan_pick);
     phone_on_host(host_cmd);
     hosts_load(); /* the computers we know */
     nimble_port_freertos_init(host_task);

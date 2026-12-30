@@ -3,10 +3,12 @@
 #include "phone.h"
 #include "doodle.h"
 #include "pip.h"
+#include "prefs.h"
 #include "shell.h"
 #include "theme.h"
 #include "voice.h"
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1111,12 +1113,21 @@ static void host_send(int what, int dx, int dy)
 static struct {
     void (*query)(phone_bt_t *);
     void (*act)(int);
-    lv_obj_t *scr, *rows[3][3], *info, *forget; /* per row: the name, a line, the phone's second line */
+    void (*scan_query)(phone_scan_list_t *);
+    void (*scan_start)(void);
+    void (*scan_stop)(void);
+    void (*scan_pick)(int);
+    lv_obj_t *scr, *rows[3][3], *info, *forget, *list, *hint;
     lv_timer_t *timer;
-    uint32_t forget_at; /* the first tap on "забыть всё": a second within 3 s does it */
+    uint32_t forget_at;
+    int mode, n; /* 0 status, 1 device list */
 } bt;
 
 void phone_on_bt(void (*query)(phone_bt_t *), void (*act)(int)) { bt.query = query, bt.act = act; }
+void phone_on_scan(void (*query)(phone_scan_list_t *), void (*start)(void), void (*stop)(void), void (*pick)(int))
+{
+    bt.scan_query = query, bt.scan_start = start, bt.scan_stop = stop, bt.scan_pick = pick;
+}
 
 static void bt_update(lv_timer_t *t)
 {
@@ -1150,7 +1161,9 @@ static void bt_update(lv_timer_t *t)
     int unknown = 0;
     for (int i = 0; i < s.n; i++) unknown += s.peer[i].role == PEER_UNKNOWN;
     char i[96];
-    snprintf(i, sizeof i, "виден новым: %s · сопряжено: %d%s", s.advertising ? "да" : "нет", s.bonds, unknown ? " · кто-то опознаётся" : "");
+    if (!prefs_bt()) snprintf(i, sizeof i, "выключен в настройках");
+    else if (s.nearby[0]) snprintf(i, sizeof i, "рядом: %s", s.nearby);
+    else snprintf(i, sizeof i, "виден новым: %s · сопряжено: %d%s", s.advertising ? "да" : "нет", s.bonds, unknown ? " · кто-то опознаётся" : "");
     lv_label_set_text(bt.info, th_label(i));
     if (bt.forget_at && lv_tick_elaps(bt.forget_at) > 3000)
         bt.forget_at = 0, lv_label_set_text(lv_obj_get_child(bt.forget, 0), th_label("забыть всё"));
@@ -1167,27 +1180,120 @@ static void bt_forget(lv_event_t *e)
     if (bt.act) bt.act(BT_FORGET_ALL);
 }
 
-void phone_bt_open(lv_obj_t *scr)
+static void bt_show_status(void);
+static void bt_show_list(void);
+
+static void bt_list_update(void)
 {
-    bt.scr = scr, bt.forget_at = 0;
-    th_header(scr, "пип-01 // bluetooth", 40);
-    static const int top[3] = {78, 160, 218}; /* the phone's row has a second line */
+    phone_scan_list_t s = {0};
+    if (bt.scan_query) bt.scan_query(&s);
+    bt.n = s.n;
+    if (bt.hint) lv_label_set_text(bt.hint, th_label(!prefs_bt() ? "включите Bluetooth в настройках" : s.note[0] ? s.note : s.scanning ? "ищу устройства..." : s.n ? "нажмите устройство" : "рядом никого"));
+    if (bt.list && (int)lv_obj_get_child_count(bt.list) != s.n) bt_show_list();
+}
+
+static void bt_tick(lv_timer_t *t)
+{
+    if (bt.mode) bt_list_update();
+    else bt_update(t);
+}
+
+static void bt_pick(lv_event_t *e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (bt.scan_pick) bt.scan_pick(i);
+    bt_show_status();
+}
+
+static void bt_open_list(lv_event_t *e)
+{
+    (void)e;
+    if (bt.scan_start) bt.scan_start();
+    bt_show_list();
+}
+
+static void bt_show_status(void)
+{
+    if (bt.scan_stop) bt.scan_stop();
+    bt.mode = 0, bt.forget_at = 0;
+    lv_obj_clean(bt.scr);
+    bt.list = bt.hint = NULL;
+    th_header(bt.scr, "пип-01 // bluetooth", 40);
+    static const int top[3] = {78, 150, 204};
     for (int r = 0; r < 3; r++) {
-        bt.rows[r][0] = th_text_at(scr, th->small, th->text, "", 66, top[r]);
+        bt.rows[r][0] = th_text_at(bt.scr, th->small, th->text, "", 66, top[r]);
         for (int k = 1; k < (r ? 2 : 3); k++) {
-            lv_obj_t *l = bt.rows[r][k] = th_text_at(scr, th->tiny, th->dim, "", 66, top[r] + 2 + k * 24);
+            lv_obj_t *l = bt.rows[r][k] = th_text_at(bt.scr, th->tiny, th->dim, "", 66, top[r] + 2 + k * 22);
             lv_obj_set_size(l, 340, lv_font_get_line_height(th->tiny)), lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
         }
         if (r) bt.rows[r][2] = NULL;
     }
-    bt.info = th_text_at(scr, th->tiny, th_mute(), "", -1, 278);
-    th_button_at(scr, 40, 312, 212, "переподключить", true, bt_reconnect);
-    bt.forget = th_button_at(scr, 262, 312, 160, "забыть всё", false, bt_forget);
+    bt.info = th_text_at(bt.scr, th->tiny, th_mute(), "", -1, 258);
+    th_button_at(bt.scr, 40, 292, 386, "найти", true, bt_open_list);
+    th_button_at(bt.scr, 40, 344, 212, "переподключить", true, bt_reconnect);
+    bt.forget = th_button_at(bt.scr, 262, 344, 160, "забыть всё", false, bt_forget);
     bt_update(NULL);
-    bt.timer = lv_timer_create(bt_update, 1000, NULL);
+}
+
+static void bt_show_list(void)
+{
+    bt.mode = 1;
+    lv_obj_clean(bt.scr);
+    th_header(bt.scr, "пип-01 // рядом", 36);
+    bt.hint = th_text_at(bt.scr, th->tiny, th_mute(), "", -1, 68);
+    bt.list = lv_obj_create(bt.scr);
+    lv_obj_set_size(bt.list, 340, 290);
+    lv_obj_set_pos(bt.list, 63, 96);
+    lv_obj_set_style_bg_opa(bt.list, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(bt.list, 0, 0);
+    lv_obj_set_style_pad_all(bt.list, 0, 0);
+    lv_obj_set_scroll_dir(bt.list, LV_DIR_VER);
+    phone_scan_list_t s = {0};
+    if (bt.scan_query) bt.scan_query(&s);
+    bt.n = s.n;
+    for (int i = 0; i < s.n; i++) {
+        lv_obj_t *row = lv_button_create(bt.list);
+        lv_obj_set_size(row, 330, 48);
+        lv_obj_set_pos(row, 0, i * 52);
+        lv_obj_set_style_radius(row, th->radius, 0);
+        lv_obj_set_style_shadow_width(row, 0, 0);
+        lv_obj_set_style_bg_color(row, lv_color_hex(th->panel), 0);
+        lv_obj_t *name = lv_label_create(row);
+        lv_obj_set_style_text_font(name, th->small, 0);
+        lv_obj_set_style_text_color(name, lv_color_hex(th->text), 0);
+        lv_label_set_text(name, s.item[i].name[0] ? s.item[i].name : s.item[i].addr);
+        lv_obj_align(name, LV_ALIGN_LEFT_MID, 12, -8);
+        char d[72];
+        const char *kind = s.item[i].kind == BT_KIND_PHONE ? "iphone" : s.item[i].kind == BT_KIND_COMPUTER ? "компьютер" : "рядом";
+        snprintf(d, sizeof d, "%s%s  %d", kind, s.item[i].connected ? " на связи" : s.item[i].known ? " знакомый" : "", s.item[i].rssi);
+        lv_obj_t *sub = lv_label_create(row);
+        lv_obj_set_style_text_font(sub, th->tiny, 0);
+        lv_obj_set_style_text_color(sub, lv_color_hex(th->dim), 0);
+        lv_obj_set_width(sub, 300);
+        lv_label_set_long_mode(sub, LV_LABEL_LONG_DOT);
+        lv_label_set_text(sub, th_label(d));
+        lv_obj_align(sub, LV_ALIGN_LEFT_MID, 12, 12);
+        lv_obj_add_event_cb(row, bt_pick, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
+    bt_list_update();
+}
+
+void phone_bt_open(lv_obj_t *scr)
+{
+    bt.scr = scr, bt.forget_at = 0, bt.mode = 0;
+    bt_show_status();
+    bt.timer = lv_timer_create(bt_tick, 500, NULL);
 }
 
 void phone_bt_close(void)
 {
+    if (bt.scan_stop) bt.scan_stop();
     if (bt.timer) lv_timer_delete(bt.timer), bt.timer = NULL;
+    bt.scr = NULL, bt.mode = 0;
+}
+
+bool phone_bt_button(int id)
+{
+    if (id == PIP_BTN_BOOT && bt.mode) { bt_show_status(); return true; }
+    return false;
 }
