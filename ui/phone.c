@@ -3,6 +3,7 @@
 #include "phone.h"
 #include "doodle.h"
 #include "pip.h"
+#include "prefs.h"
 #include "shell.h"
 #include "theme.h"
 #include "voice.h"
@@ -1150,7 +1151,8 @@ static void bt_update(lv_timer_t *t)
     int unknown = 0;
     for (int i = 0; i < s.n; i++) unknown += s.peer[i].role == PEER_UNKNOWN;
     char i[96];
-    snprintf(i, sizeof i, "виден новым: %s · сопряжено: %d%s", s.advertising ? "да" : "нет", s.bonds, unknown ? " · кто-то опознаётся" : "");
+    if (!prefs_bt()) snprintf(i, sizeof i, "выключен в настройках");
+    else snprintf(i, sizeof i, "виден новым: %s · сопряжено: %d%s", s.advertising ? "да" : "нет", s.bonds, unknown ? " · кто-то опознаётся" : "");
     lv_label_set_text(bt.info, th_label(i));
     if (bt.forget_at && lv_tick_elaps(bt.forget_at) > 3000)
         bt.forget_at = 0, lv_label_set_text(lv_obj_get_child(bt.forget, 0), th_label("забыть всё"));

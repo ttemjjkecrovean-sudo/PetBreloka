@@ -1,7 +1,7 @@
 /* The menu's apps. Each one builds its screen in open() and cleans its timers in close().
    Colours, fonts, the clock face and the meters come from the current theme (theme.h). */
 #include "doodle.h"
-#include "maze.h"
+#include "prefs.h"
 #include "phone.h"
 #include "pip.h"
 #include "profile.h"
@@ -704,7 +704,7 @@ static void care_tick(lv_timer_t *t)
 static void care_sound(lv_event_t *e)
 {
     lv_obj_t *b = lv_event_get_target(e);
-    voice_set_volume(voice_volume() > 0 ? 0 : 0.8f);
+    prefs_set_vol(prefs_vol() > 0 ? 0 : 80);
     if (TH_TERMINAL) {
         care_sound_cells();
         if (voice_volume() > 0) voice_say(VOICE_HAPPY);
@@ -786,362 +786,7 @@ static void care_close(void)
     if (care.fill) lv_timer_delete(care.fill), care.fill = NULL;
 }
 
-/* ================= ball: roll onto the hearts before the ring runs out; touching the rim starts over ===== */
 
-#define ROUND_MS 20000 /* a full ring */
-#define HEART_MS 2500  /* each heart buys a little time back */
-static struct {
-    lv_obj_t *ball, *star, *score, *ring, *over;
-    lv_obj_t *grid, *rows[2]; /* terminal: rings of cells, the end-of-round card */
-    th_cell_t tc[60 + 96], ball_tc[9], heart_tc[25];
-    int32_t flash_ms;
-    lv_timer_t *timer;
-    float x, y, vx, vy, sx, sy, gx, gy, bx, by;
-    bool calibrated, ended;
-    int points, best;
-    int32_t left_ms;
-    uint32_t last;
-} gm;
-
-static void game_score(void)
-{
-    if (TH_TERMINAL) {
-        lv_label_set_text_fmt(gm.score, "%s %04d // %s %04d", th_label("счёт"), gm.points, th_label("рекорд"), gm.best);
-        lv_obj_remove_flag(gm.score, LV_OBJ_FLAG_HIDDEN);
-    } else lv_label_set_text_fmt(gm.score, "%d", gm.points);
-}
-
-static void game_ring(void)
-{
-    if (!TH_TERMINAL) {
-        lv_arc_set_value(gm.ring, gm.left_ms * 1000 / ROUND_MS);
-        lv_obj_set_style_arc_color(gm.ring, lv_color_hex(gm.flash_ms > 0 ? 0xFF4245 : th->accent), LV_PART_INDICATOR);
-        return;
-    }
-    int lit = (int)((gm.left_ms * 60 + ROUND_MS - 1) / ROUND_MS);
-    bool flash = gm.flash_ms > 0, on = gm.flash_ms / 100 % 2; /* three blinks when the rim is touched */
-    for (int i = 0; i < 60; i++) th_cell_set(gm.grid, &gm.tc[i], flash ? (on ? th->text : th->off) : i < lit ? th->text : th->off);
-}
-
-static void game_place_star(void)
-{
-    float a = (float)lv_rand(0, 6283) / 1000, r = (float)lv_rand(30, 150);
-    gm.sx = SCR / 2 + cosf(a) * r, gm.sy = SCR / 2 + sinf(a) * r;
-    lv_obj_set_pos(gm.star, (int32_t)gm.sx - lv_obj_get_width(gm.star) / 2, (int32_t)gm.sy - lv_obj_get_height(gm.star) / 2);
-}
-
-static void game_best(void)
-{
-    if (gm.points <= gm.best) return;
-    if (gm.best >= 3) pip_game(PIP_GAME_RECORD); /* beat a real score: he is amazed */
-    gm.best = gm.points;
-}
-
-static void game_restart(void)
-{
-    gm.x = gm.y = SCR / 2, gm.vx = gm.vy = 0;
-    gm.points = 0, gm.left_ms = ROUND_MS, gm.ended = false;
-    game_score();
-    lv_obj_add_flag(gm.over, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_remove_flag(gm.ball, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_remove_flag(gm.star, LV_OBJ_FLAG_HIDDEN);
-    game_place_star();
-}
-
-static void game_tick(lv_timer_t *t)
-{
-    (void)t;
-    uint32_t el = lv_tick_elaps(gm.last);
-    gm.last = lv_tick_get();
-    if (gm.ended) return;
-    float dt = fminf(el / 1000.0f, 0.05f);
-    if ((gm.left_ms -= (int32_t)el) <= 0) { /* time's up */
-        gm.ended = true, gm.left_ms = 0;
-        game_best();
-        char s[96];
-        if (TH_TERMINAL) {
-            snprintf(s, sizeof s, "%04d", gm.points);
-            th_leader(gm.rows[0], "счёт", s, 202);
-            snprintf(s, sizeof s, "%04d", gm.best);
-            th_leader(gm.rows[1], "рекорд", s, 202);
-            lv_obj_add_flag(gm.score, LV_OBJ_FLAG_HIDDEN);
-            gm.flash_ms = 0;
-        } else {
-            snprintf(s, sizeof s, "Время!\nсчёт %d, лучший %d\nтап — заново", gm.points, gm.best);
-            lv_label_set_text(gm.over, th_label(s));
-        }
-        lv_obj_remove_flag(gm.over, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(gm.ball, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(gm.star, LV_OBJ_FLAG_HIDDEN);
-    }
-    gm.flash_ms -= (int32_t)el;
-    game_ring();
-    gm.vx += gm.gx * 1600 * dt, gm.vy += gm.gy * 1600 * dt;
-    gm.vx *= 0.985f, gm.vy *= 0.985f;
-    gm.x += gm.vx * dt, gm.y += gm.vy * dt;
-    float rim = TH_TERMINAL ? 196 - 2 - 16 : SCR / 2 - 18 - 22;
-    if (hypotf(gm.x - SCR / 2, gm.y - SCR / 2) > rim) { /* touched the rim: the count starts over */
-        game_best();
-        game_restart();
-        gm.flash_ms = 600;
-        return;
-    }
-    if (hypotf(gm.x - gm.sx, gm.y - gm.sy) < 38) {
-        gm.points++;
-        gm.left_ms = gm.left_ms + HEART_MS > ROUND_MS ? ROUND_MS : gm.left_ms + HEART_MS;
-        game_score();
-        game_place_star();
-    }
-    lv_obj_set_pos(gm.ball, (int32_t)gm.x - lv_obj_get_width(gm.ball) / 2, (int32_t)gm.y - lv_obj_get_height(gm.ball) / 2);
-}
-
-static void game_imu(float ax, float ay, float az, float dt)
-{
-    (void)az;
-    if (!gm.calibrated) gm.bx = ax, gm.by = ay, gm.calibrated = true;
-    float k = 1 - expf(-dt / 6.0f); /* slowly follow the way the keychain is held */
-    gm.bx += (ax - gm.bx) * k, gm.by += (ay - gm.by) * k;
-    gm.gx = -(ax - gm.bx), gm.gy = ay - gm.by; /* downhill on the screen */
-}
-
-static void game_tap(lv_event_t *e)
-{
-    (void)e;
-    if (gm.ended) game_restart();
-}
-
-static bool game_button(int id) /* top starts a new round once time is up */
-{
-    if (id != PIP_BTN_PWR || !gm.ended) return false;
-    game_restart();
-    return true;
-}
-
-static lv_obj_t *cell_sprite(lv_obj_t *scr, th_cell_t *c, const char *const *rows, int n, uint32_t color)
-{
-    lv_obj_t *o = lv_obj_create(scr);
-    lv_obj_remove_style_all(o);
-    lv_obj_set_size(o, (int)strlen(rows[0]) * 11 - 2, n * 11 - 2);
-    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
-    th_cells(o, c, th_pattern(c, rows, n, 0, 0, 11, 9, color));
-    return o;
-}
-
-static void game_open_term(lv_obj_t *scr)
-{
-    th_ring(gm.tc, 60, 216, 8);
-    th_ring(gm.tc + 60, 96, 196, 3); /* the rim: touch it and the run starts over */
-    gm.grid = th_cells(scr, gm.tc, 60 + 96);
-    gm.score = th_text_at(scr, th->tiny, th->mute, "", -1, 97);
-    static const char *const heart[] = {"01010", "11111", "11111", "01110", "00100"}, *const ball[] = {"111", "111", "111"};
-    gm.star = cell_sprite(scr, gm.heart_tc, heart, 5, th->dim);
-    gm.ball = cell_sprite(scr, gm.ball_tc, ball, 3, th->text);
-    gm.over = lv_obj_create(scr); /* the end of a round: a plate, the score, again */
-    lv_obj_remove_style_all(gm.over);
-    lv_obj_set_size(gm.over, SCR, SCR);
-    lv_obj_remove_flag(gm.over, LV_OBJ_FLAG_CLICKABLE);
-    th_plate(gm.over, 83, 140, 300, 48, th->body, "время вышло", false, NULL);
-    for (int i = 0; i < 2; i++) gm.rows[i] = th_text_at(gm.over, th->tiny, i ? th->dim : th->text, "", 132, 213 + i * 26);
-    th_button_at(gm.over, 153, 282, 160, TH_UP " ещё раз", true, game_tap);
-    th_footer(gm.over, TH_DOWN " назад", 347);
-}
-
-static void game_open(lv_obj_t *scr)
-{
-    int best = gm.best;
-    memset(&gm, 0, sizeof gm);
-    gm.best = best;
-    gm.last = lv_tick_get();
-    gm.ring = lv_arc_create(scr); /* the time left, running down around the rim */
-    lv_obj_set_size(gm.ring, SCR - 16, SCR - 16);
-    lv_obj_center(gm.ring);
-    lv_arc_set_range(gm.ring, 0, 1000);
-    lv_arc_set_bg_angles(gm.ring, 0, 360);
-    lv_arc_set_rotation(gm.ring, 270);
-    lv_obj_set_style_arc_width(gm.ring, 8, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(gm.ring, 8, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_rounded(gm.ring, th->radius != 0, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(gm.ring, lv_color_hex(th->faint), LV_PART_MAIN);
-    lv_obj_set_style_opa(gm.ring, LV_OPA_TRANSP, LV_PART_KNOB);
-    lv_obj_remove_flag(gm.ring, LV_OBJ_FLAG_CLICKABLE);
-    if (TH_TERMINAL) lv_obj_delete(gm.ring), gm.ring = NULL;
-    if (TH_TERMINAL) {
-        game_open_term(scr);
-        lv_obj_add_flag(scr, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(scr, game_tap, LV_EVENT_CLICKED, NULL);
-        game_restart();
-        gm.timer = lv_timer_create(game_tick, 16, NULL);
-        return;
-    }
-    gm.score = th_text(scr, th->digits, th->faint, "0");
-    lv_obj_center(gm.score);
-    gm.star = th_text(scr, th->body, th == &themes[TH_APPLE] ? 0xFF375F : th->accent, "\xEF\x80\x84"); /* U+F004, a heart */
-    lv_obj_set_size(gm.star, 44, 44);
-    gm.ball = th->radius ? dot(scr, SCR / 2, SCR / 2, 44, th->text) : th_box(scr, SCR / 2 - 20, SCR / 2 - 20, 40, 40, 0, th->text);
-    gm.over = th_text(scr, th->body, th->text, "");
-    lv_obj_set_style_bg_color(gm.over, lv_color_hex(th->panel), 0);
-    lv_obj_set_style_bg_opa(gm.over, LV_OPA_90, 0);
-    lv_obj_set_style_pad_all(gm.over, 18, 0);
-    lv_obj_set_style_radius(gm.over, th->radius ? 24 : 0, 0);
-    lv_obj_center(gm.over);
-    lv_obj_add_flag(scr, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(scr, game_tap, LV_EVENT_CLICKED, NULL);
-    game_restart();
-    gm.timer = lv_timer_create(game_tick, 16, NULL);
-}
-
-static void game_close(void)
-{
-    lv_timer_delete(gm.timer);
-    if (gm.best >= 3) pip_action(PIP_ACT_PLAY); /* playing with him counts */
-}
-
-/* ================= maze: tilt the ball from the top left corner to the mark in the bottom right ================= */
-/* Four sizes, each solved maze leads to a bigger one; the top button deals a new one. The walls are one A8 image in
-   the theme's ink, drawn once a maze; the ball and the mark are small objects. The physics is ui/maze.c. */
-
-#define MZ_SIDE 308                /* the maze's square, centred: its corners stay inside the round glass */
-#define MZ_IMG (MZ_SIDE + 12)      /* the walls' image, with room for their thickness round the edge */
-#define MZ_PUSH 1100               /* px/s^2 for a tilt of 1 g */
-static const int mz_sizes[] = {6, 8, 10, 12};
-static struct {
-    maze_t m;
-    lv_obj_t *walls, *ball, *goal, *label;
-    lv_timer_t *timer;
-    float bx, by, gx, gy, next_in; /* the hand's usual pose, the push now; next_in > 0: solved, the next one comes */
-    bool calibrated;
-    int level, solved;
-    uint32_t last;
-} mz;
-static lv_draw_buf_t *mz_buf; /* kept between games: one allocation */
-
-static float mz_cover(float a0, float a1, int p) { return fmaxf(0, fminf(a1, p + 1.0f) - fmaxf(a0, (float)p)); } /* of pixel p */
-
-static void mz_fill(float x0, float y0, float x1, float y1) /* a rectangle, its edges antialiased, image px */
-{
-    uint8_t *px = mz_buf->data;
-    int stride = (int)mz_buf->header.stride;
-    for (int y = (int)fmaxf(0, floorf(y0)); y < (int)fminf(MZ_IMG, ceilf(y1)); y++) {
-        float cy = mz_cover(y0, y1, y);
-        for (int x = (int)fmaxf(0, floorf(x0)); x < (int)fminf(MZ_IMG, ceilf(x1)); x++) {
-            int a = px[y * stride + x] + (int)(255 * cy * mz_cover(x0, x1, x) + 0.5f);
-            px[y * stride + x] = (uint8_t)(a > 255 ? 255 : a);
-        }
-    }
-}
-
-static void mz_draw(void)
-{
-    static float r[MAZE_MAX * MAZE_MAX * 2 + MAZE_MAX * 2][4];
-    lv_draw_buf_clear(mz_buf, NULL);
-    int n = maze_rects(&mz.m, r, sizeof r / sizeof r[0]);
-    const float o = (MZ_IMG - MZ_SIDE) / 2.0f; /* the maze's corner in the image */
-    for (int k = 0; k < n; k++) {
-        float x0 = r[k][0] + o, y0 = r[k][1] + o, x1 = r[k][2] + o, y1 = r[k][3] + o;
-        if (!TH_TERMINAL) { mz_fill(x0, y0, x1, y1); continue; }
-        /* the terminal: a wall is a row of square cells, crisp, on whole pixels */
-        int q = (int)mz.m.t + 2, along = x1 - x0 > y1 - y0;
-        float len = along ? x1 - x0 : y1 - y0;
-        int cnt = (int)((len - q) / (q + 3)) + 1;
-        float gap = cnt > 1 ? (len - q) / (cnt - 1) : 0;
-        for (int i = 0; i < cnt; i++) {
-            float a = (along ? x0 : y0) + i * gap, b = (along ? (y0 + y1) : (x0 + x1)) / 2 - q / 2.0f;
-            float cx = roundf(along ? a : b), cy = roundf(along ? b : a);
-            mz_fill(cx, cy, cx + q, cy + q);
-        }
-    }
-    lv_obj_invalidate(mz.walls);
-}
-
-static void mz_place(lv_obj_t *o, float x, float y) /* centre an object on a maze point */
-{
-    lv_obj_set_pos(o, (int32_t)lroundf((SCR - MZ_SIDE) / 2 + x) - lv_obj_get_width(o) / 2,
-                   (int32_t)lroundf((SCR - MZ_SIDE) / 2 + y) - lv_obj_get_height(o) / 2);
-}
-
-static void mz_new(void)
-{
-    maze_new(&mz.m, mz_sizes[mz.level], MZ_SIDE, lv_rand(1, 0x7FFFFFFF));
-    mz.next_in = 0;
-    mz_draw();
-    int d = (int)(mz.m.r * 2), g = (int)(mz.m.c * 0.44f);
-    lv_obj_set_size(mz.ball, d, d);
-    lv_obj_set_size(mz.goal, g, g);
-    mz_place(mz.goal, (mz.m.n - 0.5f) * mz.m.c, (mz.m.n - 0.5f) * mz.m.c);
-    mz_place(mz.ball, mz.m.x, mz.m.y);
-    char s[48];
-    if (TH_TERMINAL) snprintf(s, sizeof s, "пип-01 // лабиринт %d/4", mz.level + 1);
-    else snprintf(s, sizeof s, "уровень %d", mz.level + 1);
-    lv_label_set_text(mz.label, th_label(s));
-}
-
-static void mz_tick(lv_timer_t *t)
-{
-    (void)t;
-    float dt = fminf(lv_tick_elaps(mz.last) / 1000.0f, 0.05f); /* never more than half a cell a frame: see maze_test */
-    mz.last = lv_tick_get();
-    if (mz.next_in > 0) { /* solved: a moment to see it, then a bigger one */
-        if ((mz.next_in -= dt) <= 0) mz.level = mz.level + 1 < 4 ? mz.level + 1 : 3, mz_new();
-        return;
-    }
-    maze_step(&mz.m, mz.gx * MZ_PUSH, mz.gy * MZ_PUSH, dt);
-    mz_place(mz.ball, mz.m.x, mz.m.y);
-    if (maze_done(&mz.m)) {
-        mz.solved++, mz.next_in = 0.8f;
-        voice_say(VOICE_HAPPY);
-    }
-}
-
-static void mz_imu(float ax, float ay, float az, float dt)
-{
-    (void)az;
-    if (!mz.calibrated) mz.bx = ax, mz.by = ay, mz.calibrated = true;
-    float k = 1 - expf(-dt / 6.0f); /* slowly follow the way the keychain is held, as the ball game does */
-    mz.bx += (ax - mz.bx) * k, mz.by += (ay - mz.by) * k;
-    mz.gx = -(ax - mz.bx), mz.gy = ay - mz.by; /* downhill on the screen */
-}
-
-static bool mz_button(int id) /* top: another maze of this size */
-{
-    if (id != PIP_BTN_PWR) return false;
-    mz_new();
-    return true;
-}
-
-static void mz_open(lv_obj_t *scr)
-{
-    int level = mz.level, solved = mz.solved;
-    memset(&mz, 0, sizeof mz);
-    mz.level = level, mz.solved = solved;
-    if (!mz_buf) mz_buf = lv_draw_buf_create(MZ_IMG, MZ_IMG, LV_COLOR_FORMAT_A8, 0);
-    LV_ASSERT_MALLOC(mz_buf);
-    mz.walls = lv_image_create(scr);
-    lv_image_set_src(mz.walls, mz_buf);
-    lv_obj_set_pos(mz.walls, (SCR - MZ_IMG) / 2, (SCR - MZ_IMG) / 2);
-    lv_obj_set_style_image_recolor(mz.walls, lv_color_hex(TH_TERMINAL ? th->dim : th->text), 0);
-    lv_obj_set_style_image_recolor_opa(mz.walls, LV_OPA_COVER, 0);
-    if (TH_TERMINAL) {
-        mz.label = th_header(scr, "", 40);
-        th_footer(scr, TH_UP " новый   " TH_DOWN " назад", 404);
-        mz.goal = th_cursor(scr, 12, 12, th->text); /* a blinking block, sized per maze below */
-        mz.ball = th_box(scr, 0, 0, 10, 10, 0, th->text);
-    } else {
-        mz.label = th_text(scr, th->small, th->dim, "");
-        lv_obj_align(mz.label, LV_ALIGN_TOP_MID, 0, 34);
-        mz.goal = dot(scr, 0, 0, 12, th == &themes[TH_APPLE] ? 0xFF375F : th->accent);
-        mz.ball = dot(scr, 0, 0, 10, th->text);
-    }
-    lv_obj_remove_flag(mz.ball, LV_OBJ_FLAG_CLICKABLE);
-    mz_new();
-    mz.last = lv_tick_get();
-    mz.timer = lv_timer_create(mz_tick, 16, NULL);
-}
-
-static void mz_close(void)
-{
-    lv_timer_delete(mz.timer);
-    if (mz.solved) pip_action(PIP_ACT_PLAY); /* playing with him counts */
-}
 
 /* ================= stopwatch: top button starts and marks laps, bottom resets; tap pauses ================= */
 
@@ -1401,311 +1046,6 @@ static bool jolt(float ax, float ay, float az, float dt, float *rest)
     return true;
 }
 
-/* ================= endless noughts and crosses: three marks each, the fourth takes the oldest away ================= */
-/* Against Pip (you are X and start, he is O) or with a friend, passing it over. The mark that goes next is shown faint.
-   No draws: someone wins sooner or later. */
-
-typedef struct { uint8_t b[9]; int8_t q[2][3]; uint8_t n[2]; } xo_t;
-
-static struct {
-    xo_t st;
-    lv_obj_t *x[9][2], *o[9], *status, *chips[2];
-    lv_timer_t *think;
-    int turn, won, line, mode, wins[2][2]; /* mode 0: with Pip, 1: with a friend; wins per mode */
-} xo;
-
-static const uint8_t xo_lines[8][3] = {{0, 1, 2}, {3, 4, 5}, {6, 7, 8}, {0, 3, 6}, {1, 4, 7}, {2, 5, 8}, {0, 4, 8}, {2, 4, 6}};
-
-static void xo_place(xo_t *s, int p, int c)
-{
-    if (s->n[p] == 3) { /* the oldest goes */
-        s->b[s->q[p][0]] = 0;
-        s->q[p][0] = s->q[p][1], s->q[p][1] = s->q[p][2], s->n[p] = 2;
-    }
-    s->b[c] = (uint8_t)(p + 1), s->q[p][s->n[p]++] = (int8_t)c;
-}
-
-static int xo_line(const xo_t *s, int p) /* the winning line, or -1 */
-{
-    for (int i = 0; i < 8; i++)
-        if (s->b[xo_lines[i][0]] == p + 1 && s->b[xo_lines[i][1]] == p + 1 && s->b[xo_lines[i][2]] == p + 1) return i;
-    return -1;
-}
-
-static int xo_search(const xo_t *s, int p, int depth) /* the best Pip (1) can force, looking depth moves ahead */
-{
-    int best = p ? -100 : 100;
-    for (int c = 0; c < 9; c++) {
-        if (s->b[c]) continue;
-        xo_t t = *s;
-        xo_place(&t, p, c);
-        int v = xo_line(&t, p) >= 0 ? (p ? 50 + depth : -50 - depth) : depth ? xo_search(&t, !p, depth - 1) : 0;
-        best = p ? (v > best ? v : best) : (v < best ? v : best);
-    }
-    return best;
-}
-
-static int xo_pick(void)
-{
-    int moves[9], n = 0, best = -1000, pick = -1;
-    for (int c = 0; c < 9; c++) if (!xo.st.b[c]) moves[n++] = c;
-    for (int i = n - 1; i > 0; i--) { int j = (int)lv_rand(0, (uint32_t)i), t = moves[i]; moves[i] = moves[j], moves[j] = t; }
-    for (int i = 0; i < n; i++) {
-        xo_t t = xo.st;
-        xo_place(&t, 1, moves[i]);
-        if (xo_line(&t, 1) >= 0) return moves[i]; /* a win is never missed */
-        int v = xo_search(&t, 0, 4);
-        if (v > best) best = v, pick = moves[i];
-    }
-    if (lv_rand(0, 99) < 20) pick = moves[lv_rand(0, (uint32_t)n - 1)]; /* he is a pet, not a computer: sometimes he slips */
-    return pick;
-}
-
-static void xo_draw(void)
-{
-    for (int c = 0; c < 9; c++) {
-        int who = xo.st.b[c];
-        /* the oldest mark of whoever moves next fades: it is the one that goes */
-        bool going = who && xo.won < 0 && xo.st.n[who - 1] == 3 && xo.st.q[who - 1][0] == c && who - 1 == xo.turn;
-        bool lit = xo.won >= 0 && xo.line >= 0 && (xo_lines[xo.line][0] == c || xo_lines[xo.line][1] == c || xo_lines[xo.line][2] == c);
-        lv_opa_t opa = going ? LV_OPA_30 : xo.won >= 0 && !lit ? LV_OPA_40 : LV_OPA_COVER;
-        for (int k = 0; k < 2; k++) lv_obj_set_flag(xo.x[c][k], LV_OBJ_FLAG_HIDDEN, who != 1), lv_obj_set_style_opa(xo.x[c][k], opa, 0);
-        lv_obj_set_flag(xo.o[c], LV_OBJ_FLAG_HIDDEN, who != 2), lv_obj_set_style_opa(xo.o[c], opa, 0);
-    }
-    static const char *const say[2][4] = {{"ты выиграл", "пип выиграл", "твой ход", "пип думает"},
-                                          {"крестики выиграли", "нолики выиграли", "ход крестиков", "ход ноликов"}};
-    char s[64];
-    snprintf(s, sizeof s, "%s   %d:%d", say[xo.mode][xo.won >= 0 ? xo.won : 2 + xo.turn], xo.wins[xo.mode][0], xo.wins[xo.mode][1]);
-    lv_label_set_text(xo.status, th_label(s));
-    for (int i = 0; i < 2; i++) {
-        bool on = i == xo.mode;
-        lv_obj_set_style_bg_opa(xo.chips[i], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_width(xo.chips[i], on ? 0 : 2, 0);
-        lv_obj_set_style_text_color(lv_obj_get_child(xo.chips[i], 0), lv_color_hex(on ? th->bg : th->dim), 0);
-    }
-}
-
-static void xo_end(int p)
-{
-    xo.won = p, xo.line = xo_line(&xo.st, p), xo.wins[xo.mode][p]++;
-    if (xo.mode) { voice_say(VOICE_HAPPY); return; }
-    pip_game(p ? PIP_GAME_WON : PIP_GAME_LOST); /* smug for a while, or pouting: either way it was playing with you */
-}
-
-static void xo_pip(lv_timer_t *t)
-{
-    (void)t;
-    xo.think = NULL;
-    xo_place(&xo.st, 1, xo_pick());
-    voice_say(VOICE_TICK);
-    if (xo_line(&xo.st, 1) >= 0) xo_end(1);
-    else xo.turn = 0;
-    xo_draw();
-}
-
-static void xo_new(void)
-{
-    memset(&xo.st, 0, sizeof xo.st);
-    xo.turn = 0, xo.won = -1, xo.line = -1;
-    xo_draw();
-}
-
-static void xo_tap(lv_event_t *e)
-{
-    (void)e;
-    if (xo.won >= 0) { xo_new(); return; }
-    if (xo.turn && !xo.mode) return; /* Pip's move */
-    lv_point_t p;
-    lv_indev_get_point(lv_indev_active(), &p);
-    int cx = (p.x - (SCR / 2 - 144)) / 96, cy = (p.y - (SCR / 2 - 144)) / 96;
-    if (p.x < SCR / 2 - 144 || p.y < SCR / 2 - 144 || cx > 2 || cy > 2) return;
-    int c = cy * 3 + cx;
-    if (xo.st.b[c]) return;
-    int me = xo.mode ? xo.turn : 0;
-    xo_place(&xo.st, me, c);
-    voice_say(VOICE_TICK);
-    if (xo_line(&xo.st, me) >= 0) xo_end(me);
-    else if (xo.mode) xo.turn = !xo.turn; /* hand it over */
-    else xo.turn = 1, xo.think = lv_timer_create(xo_pip, 550, NULL), lv_timer_set_repeat_count(xo.think, 1);
-    xo_draw();
-}
-
-static void xo_close(void)
-{
-    if (xo.think) lv_timer_delete(xo.think), xo.think = NULL;
-}
-
-static void xo_mode(lv_event_t *e)
-{
-    xo_close();
-    xo.mode = (int)(intptr_t)lv_event_get_user_data(e);
-    xo_new();
-}
-
-static void xo_open(lv_obj_t *scr)
-{
-    int x0 = SCR / 2 - 144, y0 = SCR / 2 - 144;
-    uint32_t o_ink = TH_TERMINAL ? th->dim : th->accent;
-    for (int i = 1; i < 3; i++) { /* the grid */
-        th_box(scr, x0 + i * 96 - 2, y0 + 10, 4, 288 - 20, 2, th->faint);
-        th_box(scr, x0 + 10, y0 + i * 96 - 2, 288 - 20, 4, 2, th->faint);
-    }
-    static lv_point_precise_t diag[2][2] = {{{0, 0}, {48, 48}}, {{48, 0}, {0, 48}}};
-    for (int c = 0; c < 9; c++) {
-        int cx = x0 + c % 3 * 96 + 48, cy = y0 + c / 3 * 96 + 48;
-        for (int k = 0; k < 2; k++) {
-            lv_obj_t *l = xo.x[c][k] = lv_line_create(scr);
-            lv_line_set_points(l, diag[k], 2);
-            lv_obj_set_style_line_width(l, 8, 0);
-            lv_obj_set_style_line_rounded(l, th->radius > 0, 0);
-            lv_obj_set_style_line_color(l, lv_color_hex(th->text), 0);
-            lv_obj_set_pos(l, cx - 24, cy - 24);
-        }
-        lv_obj_t *o = xo.o[c] = th_box(scr, cx - 28, cy - 28, 56, 56, th->radius ? LV_RADIUS_CIRCLE : 0, th->bg);
-        lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_width(o, 8, 0);
-        lv_obj_set_style_border_color(o, lv_color_hex(o_ink), 0);
-    }
-    xo.status = th_text_at(scr, th->small, th->dim, "", -1, 44);
-    /* who you play with: Pip or a friend */
-    lv_obj_t *row = lv_obj_create(scr);
-    lv_obj_remove_style_all(row);
-    lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(row, 10, 0);
-    lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 392);
-    static const char *const names[2] = {"с пипом", "с другом"};
-    for (int i = 0; i < 2; i++) {
-        lv_obj_t *c = xo.chips[i] = lv_obj_create(row);
-        lv_obj_remove_style_all(c);
-        lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        lv_obj_set_style_pad_hor(c, 12, 0);
-        lv_obj_set_style_pad_ver(c, 6, 0);
-        lv_obj_set_style_radius(c, th->radius, 0);
-        lv_obj_set_style_bg_color(c, lv_color_hex(TH_TERMINAL ? th->text : th->accent), 0);
-        lv_obj_set_style_border_color(c, lv_color_hex(th->faint), 0);
-        lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(c, xo_mode, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        th_text(c, th->tiny_bold, th->dim, names[i]);
-    }
-    lv_obj_add_flag(scr, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(scr, xo_tap, LV_EVENT_CLICKED, NULL);
-    xo_new();
-}
-
-/* ================= the magic 8 ball: shake it or tap, a triangle floats up with the answer ================= */
-
-static const char *const eight_says[] = {
-    "Бесспорно", "Предрешено", "Никаких сомнений", "Определённо да", "Можешь быть уверен в этом",
-    "Мне кажется — да", "Вероятнее всего", "Хорошие перспективы", "Знаки говорят — да", "Да",
-    "Пока не ясно, попробуй снова", "Спроси позже", "Лучше не рассказывать", "Сейчас нельзя предсказать", "Сконцентрируйся и спроси опять",
-    "Даже не думай", "Мой ответ — нет", "По моим данным — нет", "Перспективы не очень хорошие", "Весьма сомнительно",
-};
-
-static struct {
-    lv_obj_t *ball, *eight, *tri, *says;
-    lv_draw_buf_t *tri_buf;
-    float rest;
-    bool asking;
-} e8;
-
-static void e8_shake_exec(void *o, int32_t v) /* the ball rocks, less and less */
-{
-    lv_obj_set_style_translate_x(o, (int32_t)(sinf(v * 0.05f) * (1000 - v) / 60), 0);
-}
-
-static void e8_float_exec(void *o, int32_t v) /* up out of the dark liquid */
-{
-    lv_obj_set_style_opa(o, (lv_opa_t)(v * 255 / 1000), 0);
-    lv_obj_set_style_translate_y(o, (1000 - v) / 50, 0);
-}
-
-static void e8_shown(lv_anim_t *a) { (void)a; e8.asking = false; }
-
-static void e8_reveal(lv_anim_t *a)
-{
-    (void)a;
-    lv_obj_add_flag(e8.eight, LV_OBJ_FLAG_HIDDEN);
-    lv_label_set_text(e8.says, th_label(eight_says[lv_rand(0, sizeof eight_says / sizeof eight_says[0] - 1)]));
-    lv_obj_remove_flag(e8.tri, LV_OBJ_FLAG_HIDDEN);
-    lv_anim_t b;
-    lv_anim_init(&b);
-    lv_anim_set_var(&b, e8.tri);
-    lv_anim_set_exec_cb(&b, e8_float_exec);
-    lv_anim_set_values(&b, 0, 1000);
-    lv_anim_set_duration(&b, 1400);
-    lv_anim_set_path_cb(&b, lv_anim_path_ease_out);
-    lv_anim_set_completed_cb(&b, e8_shown);
-    lv_anim_start(&b);
-}
-
-static void e8_ask(void)
-{
-    if (e8.asking) return;
-    e8.asking = true;
-    lv_obj_add_flag(e8.tri, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_remove_flag(e8.eight, LV_OBJ_FLAG_HIDDEN);
-    voice_say(VOICE_HM);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, e8.eight); /* only the white disc rocks: moving the whole window redraws all of it */
-    lv_anim_set_exec_cb(&a, e8_shake_exec);
-    lv_anim_set_values(&a, 0, 1000);
-    lv_anim_set_duration(&a, 700);
-    lv_anim_set_completed_cb(&a, e8_reveal);
-    lv_anim_start(&a);
-}
-
-static void e8_tap(lv_event_t *e) { (void)e; e8_ask(); }
-static bool e8_button(int id) { if (id != PIP_BTN_PWR) return false; e8_ask(); return true; }
-static void e8_imu(float ax, float ay, float az, float dt) { if (jolt(ax, ay, az, dt, &e8.rest)) e8_ask(); }
-
-static void e8_close(void)
-{
-    lv_anim_delete(e8.eight, e8_shake_exec);
-    lv_anim_delete(e8.tri, e8_float_exec);
-    e8.asking = false;
-}
-
-static float edge(float px, float py, float x1, float y1, float x2, float y2) /* signed distance, inside positive */
-{
-    return ((x2 - x1) * (py - y1) - (y2 - y1) * (px - x1)) / hypotf(x2 - x1, y2 - y1);
-}
-
-static void e8_open(lv_obj_t *scr)
-{
-    e8.rest = 0.5f, e8.asking = false;
-    /* the window of the ball: a dark disc; the triangle of the die inside, point down, drawn once */
-    lv_obj_t *b = e8.ball = th_box(scr, SCR / 2 - 190, SCR / 2 - 190, 380, 380, LV_RADIUS_CIRCLE, 0x0A0A1E);
-    lv_obj_set_style_border_width(b, 3, 0);
-    lv_obj_set_style_border_color(b, lv_color_hex(0x1E1E3C), 0);
-    lv_obj_t *disc = e8.eight = th_box(b, 190 - 80, 190 - 80, 160, 160, LV_RADIUS_CIRCLE, 0xF2F2F2);
-    lv_obj_t *n8 = th_text(disc, th->digits, 0x0A0A1E, "8");
-    lv_obj_center(n8);
-    const int tw = 300, tht = 250;
-    if (!e8.tri_buf) {
-        e8.tri_buf = lv_draw_buf_create(tw, tht, LV_COLOR_FORMAT_ARGB8888, 0);
-        uint32_t *px = (uint32_t *)e8.tri_buf->data;
-        for (int y = 0; y < tht; y++)
-            for (int x = 0; x < tw; x++) { /* inside all three edges, antialiased by the nearest one */
-                float d = fminf(edge(x + 0.5f, y + 0.5f, 2, 2, tw - 2, 2), fminf(edge(x + 0.5f, y + 0.5f, tw - 2, 2, tw / 2.0f, tht - 2),
-                                                                             edge(x + 0.5f, y + 0.5f, tw / 2.0f, tht - 2, 2, 2)));
-                float a = d > 1 ? 1 : d < 0 ? 0 : d;
-                px[(size_t)y * (e8.tri_buf->header.stride / 4) + x] = (uint32_t)(a * 255) << 24 | 0x2B3BBF;
-            }
-    }
-    e8.tri = lv_image_create(b);
-    lv_image_set_src(e8.tri, e8.tri_buf);
-    lv_obj_align(e8.tri, LV_ALIGN_CENTER, 0, 12);
-    e8.says = th_text(e8.tri, th->small, 0xFFFFFF, "");
-    lv_obj_set_width(e8.says, 190);
-    lv_label_set_long_mode(e8.says, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_line_space(e8.says, 2, 0);
-    lv_obj_align(e8.says, LV_ALIGN_TOP_MID, 0, 26);
-    lv_obj_add_flag(e8.tri, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(scr, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(scr, e8_tap, LV_EVENT_CLICKED, NULL);
-}
 
 /* ================= heads or tails: tossed up, turning over, lands on one side ================= */
 
@@ -2079,6 +1419,59 @@ static void dc_open(lv_obj_t *scr)
     dc.timer = lv_timer_create(dc_step, 16, NULL);
 }
 
+
+/* ================= settings: volume, brightness, Bluetooth; Wi-Fi is not on this firmware ================= */
+
+static struct {
+    lv_obj_t *vol, *bright, *bt;
+} sets;
+
+static void sets_labels(void)
+{
+    if (sets.vol) lv_label_set_text_fmt(sets.vol, "%d%%", prefs_vol());
+    if (sets.bright) lv_label_set_text_fmt(sets.bright, "%d%%", prefs_bright());
+    if (sets.bt) lv_label_set_text(sets.bt, th_label(prefs_bt() ? "вкл" : "выкл"));
+}
+
+static void sets_vol_down(lv_event_t *e) { (void)e; prefs_set_vol(prefs_vol() - 10); sets_labels(); }
+static void sets_vol_up(lv_event_t *e)
+{
+    (void)e;
+    prefs_set_vol(prefs_vol() + 10);
+    sets_labels();
+    if (prefs_vol() > 0) voice_say(VOICE_HAPPY);
+}
+static void sets_bright_down(lv_event_t *e) { (void)e; prefs_set_bright(prefs_bright() - 10); sets_labels(); }
+static void sets_bright_up(lv_event_t *e) { (void)e; prefs_set_bright(prefs_bright() + 10); sets_labels(); }
+static void sets_bt(lv_event_t *e) { (void)e; prefs_set_bt(!prefs_bt()); sets_labels(); }
+
+static void sets_row(lv_obj_t *scr, int y, const char *name, lv_obj_t **val, lv_event_cb_t minus, lv_event_cb_t plus)
+{
+    th_text_at(scr, TH_TERMINAL ? th->tiny : th->small, th->dim, name, 70, y);
+    th_button_at(scr, 70, y + 26, 56, "-", false, minus);
+    *val = th_text_at(scr, th->body, th->text, "", -1, y + 32);
+    th_button_at(scr, 340, y + 26, 56, "+", false, plus);
+}
+
+static void settings_open(lv_obj_t *scr)
+{
+    sets.vol = sets.bright = sets.bt = NULL;
+    if (TH_TERMINAL) th_header(scr, "пип-01 // настройки", 40);
+    else {
+        lv_obj_t *title = th_text(scr, th->body, th->text, "Настройки");
+        lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 36);
+    }
+    sets_row(scr, 86, TH_TERMINAL ? "громкость" : "Громкость", &sets.vol, sets_vol_down, sets_vol_up);
+    sets_row(scr, 168, TH_TERMINAL ? "яркость" : "Яркость", &sets.bright, sets_bright_down, sets_bright_up);
+    th_text_at(scr, TH_TERMINAL ? th->tiny : th->small, th->dim, TH_TERMINAL ? "bluetooth" : "Bluetooth", 70, 250);
+    sets.bt = th_text_at(scr, th->body, th->text, "", -1, 278);
+    th_button_at(scr, 133, 318, 200, TH_TERMINAL ? "вкл / выкл" : "Вкл / выкл", true, sets_bt);
+    if (TH_TERMINAL) th_footer(scr, TH_DOWN " назад", 372);
+    sets_labels();
+}
+
+static void settings_close(void) { sets.vol = sets.bright = sets.bt = NULL; }
+
 /* ================= the list: the first one sits in the middle of the honeycomb ================= */
 
 const app_t apps[] = {
@@ -2099,20 +1492,14 @@ const app_t apps[] = {
     {.id = "camera", .name = "Камера", .icon = ICON_CAMERA, .color = 0x30D158, .open = phone_camera_open, .close = phone_camera_close,
      .button = phone_camera_button, .awake = true},
     {.id = "bt", .name = "Bluetooth", .icon = ICON_BT, .color = 0x0A84FF, .open = phone_bt_open, .close = phone_bt_close},
+    {.id = "settings", .name = "Настройки", .icon = ICON_SET, .color = 0x8E8E93, .open = settings_open, .close = settings_close},
     /* the games, listed by "games" and not in the menu */
-    {.id = "ball", .name = "Шарик", .icon = ICON_GAME, .color = 0xDB34F2, .open = game_open, .close = game_close, .imu = game_imu,
-     .button = game_button, .group = "games"},
-    {.id = "xo", .name = "Крестики-нолики", .icon = ICON_XO, .open = xo_open, .close = xo_close, .group = "games"},
-    {.id = "eight", .name = "Шар-восьмёрка", .icon = ICON_EIGHT, .open = e8_open, .close = e8_close, .imu = e8_imu, .button = e8_button,
-     .group = "games"},
     {.id = "coin", .name = "Монетка", .icon = ICON_COIN, .open = cn_open, .close = cn_close, .imu = cn_imu, .button = cn_button,
      .group = "games"},
     {.id = "dice", .name = "Кубик", .icon = ICON_DICE, .open = dc_open, .close = dc_close, .imu = dc_imu, .button = dc_button,
      .group = "games"},
-    {.id = "maze", .name = "Лабиринт", .icon = ICON_MAZE, .open = mz_open, .close = mz_close, .imu = mz_imu, .button = mz_button,
-     .group = "games"},
 };
 const int app_total = sizeof apps / sizeof apps[0];
-const int app_count = app_total - 6; /* the games above are not in the menu */
+const int app_count = app_total - 2; /* the games above are not in the menu */
 
 void apps_init(void) { lv_timer_create(timer_watch, 250, NULL); }

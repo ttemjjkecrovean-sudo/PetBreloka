@@ -12,9 +12,11 @@ void batlog_dump(void (*out)(const char *)); /* the battery log as "@B seq uptim
 void batlog_clear(void);
 
 void debug_start(void);
-void settings_save(void);       /* power, features, brightness, privacy into NVS */
+void settings_save(void);       /* power, features, brightness, privacy, volume into NVS */
 void settings_bright(int pct);  /* the panel's full brightness, 10..100 */
 int settings_brightness(void);
+void settings_vol(int pct);     /* speaker volume, 0..100 */
+int settings_volume(void);
 void debug_line(char *line);              /* a command line from the BLE debug link (queued for the debug task) */
 bool ble_debug_on(void);
 void ble_debug_send(const char *s, int n); /* to the BLE debug page */

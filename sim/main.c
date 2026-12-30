@@ -12,7 +12,7 @@
                  n<name>        pin a mood by name, e.g. nrage (A turns the automatic mood back on)
                  T<hours>       jump the wall clock (the run starts at 2026-10-10 12:00 UTC)
                  F / G          feed / play
-                 o<app>         open an app (clock, care, qr, timer, torch, ball, notify, music, camera)
+                 o<app>         open an app (clock, care, qr, timer, torch, coin, dice, settings, notify, music, camera)
                  P / B          top (PWR) / bottom (BOOT) side button; B<s> holds the bottom one s seconds
                  Y              next menu style (honeycomb, carousel, list)
                  H<n>           theme: 0 Тишина, 1 Приборка, 2 Apple, 3 Диагностика
@@ -31,6 +31,7 @@
 #include "pip.h"
 #include "shell.h"
 #include "theme.h"
+#include "prefs.h"
 #include "voice.h"
 #include <math.h>
 #include <stdio.h>
@@ -179,6 +180,7 @@ int main(int argc, char **argv)
     lv_indev_t *indev = lv_indev_create();
     lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(indev, read_cb);
+    prefs_init();
     shell_create();
     fake_phone_init();
     shell_battery(82, false); /* a pretend battery */

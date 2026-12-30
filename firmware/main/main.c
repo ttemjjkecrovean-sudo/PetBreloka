@@ -27,6 +27,7 @@
 #include "theme.h"
 #include "phone.h"
 #include "profile.h"
+#include "prefs.h"
 #include "mic.h"
 #include "voice.h"
 
@@ -96,6 +97,9 @@ static volatile bool bright_changed; /* the panel task applies it */
 int settings_brightness(void) { return bright; }
 void settings_bright(int pct) { bright = pct < 10 ? 10 : pct > 100 ? 100 : pct, bright_changed = true; }
 
+int settings_volume(void) { return prefs_vol(); }
+void settings_vol(int pct) { prefs_adopt_vol(pct); }
+
 void settings_save(void)
 {
     nvs_handle_t h;
@@ -104,9 +108,11 @@ void settings_save(void)
     for (int f = 0; f < PIP_F_COUNT && f < 8; f++) feat |= (uint8_t)(pip_feature_on(f) << f);
     nvs_set_i16(h, "power", (int16_t)pip_power_after());
     nvs_set_u8(h, "feat", feat);
+    bright = prefs_bright();
     nvs_set_u8(h, "bright", (uint8_t)bright);
     nvs_set_u8(h, "eco", pip_eco_on());
     nvs_set_i8(h, "privacy", (int8_t)phone_privacy());
+    nvs_set_blob(h, "dev", prefs_state(), sizeof(prefs_t)); /* volume, brightness, Bluetooth; pet_t and profile_t stay as they are */
     nvs_commit(h);
     nvs_close(h);
 }
@@ -132,7 +138,21 @@ static void settings_load(void)
         if (nvs_get_u8(h, "bright", &b) == ESP_OK) bright = b < 10 ? 10 : b > 100 ? 100 : b;
         if (nvs_get_u8(h, "eco", &eco) == ESP_OK) pip_eco(eco);
         if (nvs_get_blob(h, "profile", &profile, &n) != ESP_OK || n != sizeof profile) n = 0; /* a size of its own: the defaults stay */
+        prefs_t dev;
+        size_t dn = sizeof dev;
+        bool have_dev = nvs_get_blob(h, "dev", &dev, &dn) == ESP_OK;
         nvs_close(h);
+        prefs_on_bright(settings_bright);
+        prefs_on_change(settings_save);
+        prefs_init();
+        if (have_dev) prefs_restore(&dev, dn);
+        else prefs_adopt_bright(bright), settings_bright(bright);
+        bright = prefs_bright();
+        bright_changed = true;
+    } else {
+        prefs_on_bright(settings_bright);
+        prefs_on_change(settings_save);
+        prefs_init();
     }
     profile_on_change(profile_save);
 }
@@ -406,7 +426,7 @@ static void sensors_task(void *arg)
         pip_info_t in;
         pip_get_info(&in);
         panel_want = pip_display_level();
-        bool quiet = pip_eco_on() && !panel_want; /* saving energy: Bluetooth sleeps with the screen */
+        bool quiet = !prefs_bt() || (pip_eco_on() && !panel_want); /* off in settings, or saving energy while the screen sleeps */
         ui_unlock();
         boot_prev = boot;
         if (quiet != ble_off) ble_off = quiet, ble_quiet(quiet);
@@ -487,18 +507,20 @@ static void audio_task(void *arg)
     }
     esp_codec_dev_sample_info_t fs = {.sample_rate = AUDIO_RATE, .channel = 1, .bits_per_sample = 16};
     esp_codec_dev_open(spk, &fs);
-    esp_codec_dev_set_out_vol(spk, 70);
+    int codec_vol = -1;
     xTaskCreate(mic_task, "mic", 3072, NULL, 4, NULL); /* after the speaker: it set up the I2S both share */
     static int16_t buf[256];
     bool open = true;
     for (;;) {
+        int want_vol = prefs_vol() <= 0 ? 0 : (prefs_vol() * 70 + 40) / 80; /* 80 % keeps the old codec level 70 */
         if (!voice_busy()) {
             /* an open I2S keeps the chip awake: shut it while dark and silent (and the mic, sharing it, is shut) */
             if (open && !panel_want && !mic_on()) esp_codec_dev_close(spk), open = false;
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
-        if (!open) open = true, esp_codec_dev_open(spk, &fs), esp_codec_dev_set_out_vol(spk, 70);
+        if (!open) open = true, esp_codec_dev_open(spk, &fs), codec_vol = -1;
+        if (want_vol != codec_vol) codec_vol = want_vol, esp_codec_dev_set_out_vol(spk, codec_vol);
         voice_render(buf, 256);
         esp_codec_dev_write(spk, buf, sizeof buf);
     }

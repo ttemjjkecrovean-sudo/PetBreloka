@@ -4,6 +4,7 @@
 #include "pip.h"
 #include "shell.h"
 #include "theme.h"
+#include "prefs.h"
 #include "voice.h"
 #include <emscripten.h>
 #include <stdio.h>
@@ -34,6 +35,7 @@ EMSCRIPTEN_KEEPALIVE void sim_init(unsigned seed)
     lv_indev_t *indev = lv_indev_create();
     lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(indev, read_cb);
+    prefs_init();
     shell_create();
     fake_phone_init();
     shell_battery(82, false); /* a pretend battery */
@@ -69,7 +71,7 @@ EMSCRIPTEN_KEEPALIVE int16_t *sim_audio(int n) { voice_render(audio_buf, n > 819
 EMSCRIPTEN_KEEPALIVE void sim_say(int sound) { voice_say(sound); }
 EMSCRIPTEN_KEEPALIVE int sim_voice_count(void) { return VOICE_COUNT; }
 EMSCRIPTEN_KEEPALIVE const char *sim_voice_name(int i) { return voice_name(i); }
-EMSCRIPTEN_KEEPALIVE void sim_volume(float v) { voice_set_volume(v); }
+EMSCRIPTEN_KEEPALIVE void sim_volume(float v) { prefs_set_vol((int)(v * 100.0f + 0.5f)); }
 EMSCRIPTEN_KEEPALIVE float sim_get_volume(void) { return voice_volume(); }
 EMSCRIPTEN_KEEPALIVE void sim_set_menu_style(int style) { shell_set_menu_style(style); }
 EMSCRIPTEN_KEEPALIVE int sim_menu_style(void) { return shell_menu_style(); }

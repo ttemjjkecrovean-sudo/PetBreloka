@@ -189,6 +189,14 @@ static float glyph(int icon, float x, float y)
         for (int i = 0; i < 5; i++) d = fminf(d, box(x - (i - 2) * 16.0f, y, 4.5f, hs[i], 4.5f));
         return d;
     }
+    case ICON_SET: { /* a gear: a ring, six teeth, a hole */
+        float d = ring(x, y, 20, 6);
+        for (int i = 0; i < 6; i++) {
+            float a = i * 1.0471976f;
+            d = fminf(d, circle(x, y, cosf(a) * 28, sinf(a) * 28, 8));
+        }
+        return fmaxf(d, -(hypotf(x, y) - 10));
+    }
     }
     return 1e9f;
 }
