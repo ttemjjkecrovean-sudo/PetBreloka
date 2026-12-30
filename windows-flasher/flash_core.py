@@ -28,10 +28,10 @@ FLASH_PARTS: tuple[tuple[str, str], ...] = (
 )
 
 EXPECTED_SHA256 = {
-    "bootloader.bin": "495c3bd3cf448f6a244bac17410b86bf639083f4b3df80ad2bcc634b0de5a674",
+    "bootloader.bin": "d66ef4db68532bec42948c8050079f75479b7e48498ecbaffe24418492853c45",
     "partition-table.bin": "162643b7f0da969e4687fd549a0c6a67348e012bbbd78fd99fa57318ce89c570",
     "ota_data_initial.bin": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f",
-    "keypet.bin": "1c53c5cfe6611f90faf7a87e164e765cd0cacfe995820b23048c3e202833c8c1",
+    "keypet.bin": "99788bab54060cbf882e5712fb5f2d8d520d5d80a6089f000500e0f3d0d5cac0",
 }
 
 FORBIDDEN_FLASH_TOKENS = (
