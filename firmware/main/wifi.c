@@ -1,5 +1,4 @@
-/* Wi-Fi radio for the settings toggle and the Wi-Fi menu page. Starts station mode with no network join:
-   SSID, password and scan stay out. Default is off, matching the saved prefs. */
+/* Wi-Fi station: settings toggle, scan, join, and the saved network in NVS key "wifi". */
 #include "board.h"
 #include "net.h"
 #include "prefs.h"
@@ -7,9 +6,120 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
+#include "nvs.h"
+#include <string.h>
 
 static const char *TAG = "wifi";
-static bool stack_ready, radio_on, radio_failed;
+static bool stack_ready, radio_on, radio_failed, scanning, connecting, connected;
+static char cur_ssid[33], cur_ip[16], note[48], want_ssid[33], want_pass[65];
+static int cur_rssi;
+static wifi_ap_t found[WIFI_SCAN_MAX];
+static int found_n;
+static esp_netif_t *sta;
+
+typedef struct {
+    uint8_t ver;
+    char ssid[33], pass[65];
+} wifi_cred_t;
+
+static wifi_cred_t cred;
+
+static void cred_load(void)
+{
+    nvs_handle_t h;
+    size_t n = sizeof cred;
+    memset(&cred, 0, sizeof cred);
+    if (nvs_open("keypet", NVS_READONLY, &h) != ESP_OK) return;
+    if (nvs_get_blob(h, "wifi", &cred, &n) != ESP_OK || n != sizeof cred || cred.ver != 1) memset(&cred, 0, sizeof cred);
+    nvs_close(h);
+}
+
+static void cred_save(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("keypet", NVS_READWRITE, &h) != ESP_OK) return;
+    cred.ver = 1;
+    nvs_set_blob(h, "wifi", &cred, sizeof cred);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static void cred_clear(void)
+{
+    memset(&cred, 0, sizeof cred);
+    nvs_handle_t h;
+    if (nvs_open("keypet", NVS_READWRITE, &h) == ESP_OK) nvs_erase_key(h, "wifi"), nvs_commit(h), nvs_close(h);
+}
+
+static void set_note(const char *s) { snprintf(note, sizeof note, "%s", s ? s : ""); }
+
+static void copy32(char *dst, const char *src)
+{
+    memcpy(dst, src, 32);
+    dst[32] = 0;
+}
+
+static void join_now(const char *ssid, const char *pass)
+{
+    if (!radio_on || !ssid || !ssid[0]) return;
+    wifi_config_t cfg = {0};
+    memcpy(cfg.sta.ssid, ssid, strnlen(ssid, sizeof cfg.sta.ssid - 1));
+    if (pass) memcpy(cfg.sta.password, pass, strnlen(pass, sizeof cfg.sta.password - 1));
+    cfg.sta.threshold.authmode = pass && pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    connecting = true, connected = false, cur_ip[0] = 0;
+    snprintf(cur_ssid, sizeof cur_ssid, "%s", ssid);
+    snprintf(want_ssid, sizeof want_ssid, "%s", ssid);
+    snprintf(want_pass, sizeof want_pass, "%s", pass ? pass : "");
+    set_note("подключается");
+    esp_wifi_disconnect();
+    if (esp_wifi_set_config(WIFI_IF_STA, &cfg) != ESP_OK || esp_wifi_connect() != ESP_OK) {
+        connecting = false;
+        set_note("не удалось подключиться");
+    }
+}
+
+static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    (void)arg;
+    if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
+        uint16_t n = WIFI_SCAN_MAX;
+        wifi_ap_record_t rec[WIFI_SCAN_MAX];
+        found_n = 0;
+        if (esp_wifi_scan_get_ap_records(&n, rec) == ESP_OK) {
+            for (int i = 0; i < n && found_n < WIFI_SCAN_MAX; i++) {
+                if (!rec[i].ssid[0]) continue;
+                wifi_ap_t *a = &found[found_n++];
+                memset(a, 0, sizeof *a);
+                copy32(a->ssid, (char *)rec[i].ssid);
+                a->rssi = rec[i].rssi;
+                a->lock = rec[i].authmode != WIFI_AUTH_OPEN;
+            }
+        }
+        scanning = false;
+        ESP_LOGI(TAG, "scan: %d networks", found_n);
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        connected = false, cur_ip[0] = 0, cur_rssi = 0;
+        if (connecting) connecting = false, set_note("не удалось подключиться");
+        else if (radio_on && cred.ssid[0]) set_note("сеть пропала");
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        ip_event_got_ip_t *e = data;
+        connected = true, connecting = false;
+        snprintf(cur_ip, sizeof cur_ip, IPSTR, IP2STR(&e->ip_info.ip));
+        wifi_ap_record_t ap;
+        if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+            cur_rssi = ap.rssi;
+            copy32(cur_ssid, (char *)ap.ssid);
+        }
+        if (want_ssid[0]) {
+            memset(&cred, 0, sizeof cred);
+            snprintf(cred.ssid, sizeof cred.ssid, "%s", want_ssid);
+            snprintf(cred.pass, sizeof cred.pass, "%s", want_pass);
+            cred_save();
+        }
+        set_note("");
+        ESP_LOGI(TAG, "joined %s", cur_ssid);
+    }
+}
 
 static bool wifi_stack(void)
 {
@@ -17,11 +127,15 @@ static bool wifi_stack(void)
     if (esp_netif_init() != ESP_OK) return false;
     esp_err_t loop = esp_event_loop_create_default();
     if (loop != ESP_OK && loop != ESP_ERR_INVALID_STATE) return false;
-    if (!esp_netif_create_default_wifi_sta()) return false;
+    sta = esp_netif_create_default_wifi_sta();
+    if (!sta) return false;
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     if (esp_wifi_init(&cfg) != ESP_OK) return false;
     if (esp_wifi_set_storage(WIFI_STORAGE_RAM) != ESP_OK) return false;
     if (esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK) return false;
+    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi, NULL);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_wifi, NULL);
+    cred_load();
     stack_ready = true;
     return true;
 }
@@ -43,16 +157,19 @@ void wifi_apply(bool on)
                 prefs_wifi_report(2);
                 return;
             }
-            esp_wifi_set_ps(WIFI_PS_MIN_MODEM); /* share the radio with Bluetooth and light sleep */
+            esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
             radio_on = true;
             radio_failed = false;
-            ESP_LOGI(TAG, "station on, no network joined");
+            ESP_LOGI(TAG, "station on");
+            if (cred.ssid[0]) join_now(cred.ssid, cred.pass);
         }
         prefs_wifi_report(1);
     } else {
         if (radio_on) {
+            scanning = connecting = connected = false;
             esp_wifi_stop();
             radio_on = false;
+            cur_ip[0] = 0;
             ESP_LOGI(TAG, "station off");
         }
         radio_failed = false;
@@ -62,21 +179,43 @@ void wifi_apply(bool on)
 
 static void wifi_query(wifi_page_t *s)
 {
+    memset(s, 0, sizeof *s);
     s->on = prefs_wifi();
     s->started = radio_on;
     s->failed = radio_failed;
+    s->scanning = scanning;
+    s->connecting = connecting;
+    s->connected = connected;
+    s->rssi = cur_rssi;
+    snprintf(s->ssid, sizeof s->ssid, "%s", connected || connecting ? cur_ssid : cred.ssid);
+    snprintf(s->ip, sizeof s->ip, "%s", cur_ip);
+    snprintf(s->note, sizeof s->note, "%s", note);
+    s->n = found_n;
+    memcpy(s->ap, found, sizeof found);
 }
 
 static void wifi_act(int what)
 {
-    if (what == WIFI_RECONNECT) { /* restart the station the same way Bluetooth drops the phone so it comes back */
+    if (what == WIFI_SCAN) {
+        if (!radio_on) return;
+        scanning = true, found_n = 0;
+        wifi_scan_config_t cfg = {.show_hidden = false};
+        if (esp_wifi_scan_start(&cfg, false) != ESP_OK) scanning = false, set_note("поиск не начался");
+        return;
+    }
+    if (what == WIFI_RECONNECT) {
         if (!prefs_wifi()) return;
+        if (cred.ssid[0] && radio_on) { join_now(cred.ssid, cred.pass); return; }
         if (radio_on) esp_wifi_stop(), radio_on = false;
         wifi_apply(true);
         return;
     }
-    /* forget: nothing is stored yet, so this only drops a join if one is up */
     if (radio_on) esp_wifi_disconnect();
+    connecting = connected = false, cur_ip[0] = 0, want_ssid[0] = 0;
+    cred_clear();
+    set_note("");
 }
 
-void wifi_page_bind(void) { wifi_on_page(wifi_query, wifi_act); }
+static void wifi_join(const char *ssid, const char *pass) { join_now(ssid, pass); }
+
+void wifi_page_bind(void) { wifi_on_page(wifi_query, wifi_act, wifi_join); }

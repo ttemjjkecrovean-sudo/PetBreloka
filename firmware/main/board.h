@@ -8,8 +8,8 @@ extern int tz_min;    /* local time zone, minutes east of UTC; the iPhone sets i
 
 void ble_start(void); /* the iPhone link: ANCS notifications and calls, AMS music, CTS time */
 void ble_quiet(bool quiet); /* every link down and no advertising (saving energy while asleep); false: back on air */
-void wifi_apply(bool on); /* station radio on or off; no network join in this pass */
-void wifi_page_bind(void); /* the Wi-Fi menu page: status, reconnect, forget */
+void wifi_apply(bool on); /* station radio on or off; joins the saved network when there is one */
+void wifi_page_bind(void); /* the Wi-Fi menu page: status, scan, join, reconnect, forget */
 void batlog_dump(void (*out)(const char *)); /* the battery log as "@B seq uptime_s mV % flags lit%" rows, then "@B end" */
 void batlog_clear(void);
 

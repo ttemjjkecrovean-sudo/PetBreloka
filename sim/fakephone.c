@@ -75,15 +75,43 @@ static void on_host(int what, int dx, int dy)
     else if (what >= HOST_PLAY_PAUSE && what <= HOST_VOL_DOWN) fp.media = media[what - HOST_PLAY_PAUSE];
 }
 
+static bool scanning;
+static char nearby[24], scan_note[64];
+
 static void bt_query(phone_bt_t *s) /* the Bluetooth page: the pretend phone and computer */
 {
     s->n = 0, s->bonds = 2, s->advertising = true;
     if (fp.link == PHONE_ON) s->peer[s->n++] = (phone_peer_t){.role = PEER_PHONE, .rssi = -52, .secs = 754, .encrypted = true, .bonded = true, .ready = true, .ancs = true, .ams = true, .cts = true};
     if (fp.host == HOST_ON) s->peer[s->n++] = (phone_peer_t){.role = PEER_COMPUTER, .rssi = -61, .secs = 120, .encrypted = true, .bonded = true};
+    snprintf(s->nearby, sizeof s->nearby, "%s", nearby);
 }
 static void bt_act(int what) { fp.last = what == BT_RECONNECT_PHONE ? "bt reconnect" : "bt forget"; }
 
-void fake_phone_init(void) { phone_on_command(on_command), phone_on_host(on_host), phone_on_bt(bt_query, bt_act); }
+static void scan_query(phone_scan_list_t *s)
+{
+    memset(s, 0, sizeof *s);
+    s->scanning = scanning;
+    snprintf(s->note, sizeof s->note, "%s", scan_note);
+    s->item[s->n++] = (phone_scan_t){.name = "iPhone", .addr = "11:22:33:44:55:66", .rssi = -52, .kind = BT_KIND_PHONE, .known = true, .connected = fp.link == PHONE_ON};
+    s->item[s->n++] = (phone_scan_t){.name = "Mac", .addr = "aa:bb:cc:dd:ee:ff", .rssi = -61, .kind = BT_KIND_COMPUTER, .known = true, .connected = fp.host == HOST_ON};
+    s->item[s->n++] = (phone_scan_t){.name = "Наушники", .addr = "01:02:03:04:05:06", .rssi = -44, .kind = BT_KIND_NEARBY, .connectable = true, .connected = nearby[0] != 0};
+}
+
+static void scan_start(void) { scanning = false, scan_note[0] = 0; }
+static void scan_stop(void) { scanning = false; }
+static void scan_pick(int i)
+{
+    if (i == 0) { fp.last = "bt reconnect"; snprintf(scan_note, sizeof scan_note, "iPhone подключается сам"); return; }
+    if (i == 1) { snprintf(scan_note, sizeof scan_note, "компьютер ждёт связи"); return; }
+    snprintf(nearby, sizeof nearby, "Наушники");
+    snprintf(scan_note, sizeof scan_note, "рядом на связи");
+}
+
+void fake_phone_init(void)
+{
+    phone_on_command(on_command), phone_on_host(on_host), phone_on_bt(bt_query, bt_act);
+    phone_on_scan(scan_query, scan_start, scan_stop, scan_pick);
+}
 
 void fake_host(int arg) /* X0 gone, X1 a computer asks to pair (the code on screen), X2 a paired one is back */
 {

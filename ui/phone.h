@@ -66,16 +66,28 @@ void phone_on_host(void (*cb)(int what, int dx, int dy));  /* UI -> host */
 enum { PHONE_PRIV_OPEN, PHONE_PRIV_HIDE, PHONE_PRIV_OFF, PHONE_PRIV_COUNT };
 
 /* The Bluetooth page: what the host knows about each link, and what it can do about them */
-enum { PEER_PHONE, PEER_COMPUTER, PEER_DEBUG, PEER_UNKNOWN };
+enum { PEER_PHONE, PEER_COMPUTER, PEER_DEBUG, PEER_UNKNOWN, PEER_NEARBY };
 typedef struct {
     int role, rssi, secs;               /* rssi in dBm (0: unknown), how long it has been connected */
     bool encrypted, bonded, ready, ancs, ams, cts; /* ready..cts: the phone's services */
 } phone_peer_t;
-typedef struct { int n, bonds; bool advertising; phone_peer_t peer[5]; } phone_bt_t;
+typedef struct { int n, bonds; bool advertising; phone_peer_t peer[5]; char nearby[24]; } phone_bt_t;
 enum { BT_RECONNECT_PHONE, BT_FORGET_ALL };
 void phone_on_bt(void (*query)(phone_bt_t *out), void (*act)(int what));
+
+#define BT_SCAN_MAX 12
+enum { BT_KIND_NEARBY, BT_KIND_PHONE, BT_KIND_COMPUTER };
+typedef struct {
+    char name[24], addr[18];
+    int rssi, kind;
+    bool known, connected, connectable;
+} phone_scan_t;
+typedef struct { int n; bool scanning; char note[64]; phone_scan_t item[BT_SCAN_MAX]; } phone_scan_list_t;
+void phone_on_scan(void (*query)(phone_scan_list_t *out), void (*start)(void), void (*stop)(void), void (*pick)(int i));
+
 void phone_bt_open(lv_obj_t *scr);
 void phone_bt_close(void);
+bool phone_bt_button(int id);
 void phone_set_privacy(int mode);
 int phone_privacy(void);
 void phone_on_privacy(void (*cb)(int mode)); /* the host keeps the choice */
