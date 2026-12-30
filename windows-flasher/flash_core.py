@@ -31,7 +31,7 @@ EXPECTED_SHA256 = {
     "bootloader.bin": "d66ef4db68532bec42948c8050079f75479b7e48498ecbaffe24418492853c45",
     "partition-table.bin": "162643b7f0da969e4687fd549a0c6a67348e012bbbd78fd99fa57318ce89c570",
     "ota_data_initial.bin": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f",
-    "keypet.bin": "99788bab54060cbf882e5712fb5f2d8d520d5d80a6089f000500e0f3d0d5cac0",
+    "keypet.bin": "3322dfee65ac399417fca2a39386ce67043a053e75b3715e98a1f6e2900f38bd",
 }
 
 FORBIDDEN_FLASH_TOKENS = (
