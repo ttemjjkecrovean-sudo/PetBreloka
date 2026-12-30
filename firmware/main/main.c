@@ -58,7 +58,7 @@ static void pet_load(void)
     nvs_close(h);
 }
 
-/* the style picked in the Style app, kept across restarts */
+/* the theme picked in the panel or the debug page, kept across restarts */
 #define DEV_MODE 0 /* temporary, for the making-of video: the developer overlay over Pip from boot (debug page: dev 0/1) */
 static int theme_saved = -1;
 static void theme_load(void)
@@ -399,7 +399,7 @@ static void sensors_task(void *arg)
         /* the bottom key is GPIO 0; the top one reaches us as the AXP2101's short-press interrupt
            (a long press is the PMU's own power off) */
         if (boot_prev && !boot) shell_button(PIP_BTN_BOOT);
-        if (!boot_prev && boot) shell_button_up(PIP_BTN_BOOT); /* let go: the remote scrolls while it is held */
+        if (!boot_prev && boot) shell_button_up(PIP_BTN_BOOT); /* a held bottom key let go */
         if (pwr) shell_button(PIP_BTN_PWR);
         if (power && now - last_bat > 2000000) last_bat = now, pmu_battery();
         theme_keep();
@@ -455,16 +455,16 @@ static void mic_task(void *arg)
     esp_codec_dev_handle_t mic = bsp_audio_codec_microphone_init();
     esp_codec_dev_sample_info_t fs = {.sample_rate = AUDIO_RATE, .channel = 1, .bits_per_sample = 16};
     if (!mic || esp_codec_dev_open(mic, &fs) != ESP_CODEC_DEV_OK) {
-        ESP_LOGW(TAG, "microphone init failed: no noise meter, no blowing");
+        ESP_LOGW(TAG, "microphone init failed: no blowing, no loud-sound reactions");
         vTaskDelete(NULL);
     }
     esp_codec_dev_set_in_gain(mic, MIC_GAIN_DB);
     static int16_t buf[AUDIO_RATE / 50];
     bool open = true;
     for (int k = 0;; k++) {
-        if (k % 25 == 0) { /* twice a second: does anyone listen? (Pip's breath and bangs, the noise meter) */
+        if (k % 25 == 0) { /* twice a second: does anyone listen? (Pip's breath and bangs) */
             ui_lock();
-            bool want = pip_mic_wanted() || !strcmp(shell_where(), "noise");
+            bool want = pip_mic_wanted();
             ui_unlock();
             if (want != open) {
                 if (want) open = esp_codec_dev_open(mic, &fs) == ESP_CODEC_DEV_OK, esp_codec_dev_set_in_gain(mic, MIC_GAIN_DB);

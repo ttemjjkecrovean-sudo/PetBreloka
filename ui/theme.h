@@ -18,7 +18,7 @@ typedef struct {
     bool caps;   /* labels in capitals */
     int radius;  /* buttons and cards; LV_RADIUS_CIRCLE for pills */
     int icons, clock, meter, menu; /* menu: MENU_* from shell.h */
-    bool hidden;                   /* not offered in the Style app for now */
+    bool hidden;                   /* not offered in the panel for now */
 } theme_t;
 
 extern const theme_t themes[TH_COUNT];
