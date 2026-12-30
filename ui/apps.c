@@ -1420,10 +1420,10 @@ static void dc_open(lv_obj_t *scr)
 }
 
 
-/* ================= settings: volume, brightness, Bluetooth; Wi-Fi is not on this firmware ================= */
+/* ================= settings: volume, brightness, Bluetooth, Wi-Fi on/off ================= */
 
 static struct {
-    lv_obj_t *vol, *bright, *bt;
+    lv_obj_t *vol, *bright, *bt, *wifi;
 } sets;
 
 static void sets_labels(void)
@@ -1431,6 +1431,7 @@ static void sets_labels(void)
     if (sets.vol) lv_label_set_text_fmt(sets.vol, "%d%%", prefs_vol());
     if (sets.bright) lv_label_set_text_fmt(sets.bright, "%d%%", prefs_bright());
     if (sets.bt) lv_label_set_text(sets.bt, th_label(prefs_bt() ? "вкл" : "выкл"));
+    if (sets.wifi) lv_label_set_text(sets.wifi, th_label(prefs_wifi_status()));
 }
 
 static void sets_vol_down(lv_event_t *e) { (void)e; prefs_set_vol(prefs_vol() - 10); sets_labels(); }
@@ -1444,6 +1445,7 @@ static void sets_vol_up(lv_event_t *e)
 static void sets_bright_down(lv_event_t *e) { (void)e; prefs_set_bright(prefs_bright() - 10); sets_labels(); }
 static void sets_bright_up(lv_event_t *e) { (void)e; prefs_set_bright(prefs_bright() + 10); sets_labels(); }
 static void sets_bt(lv_event_t *e) { (void)e; prefs_set_bt(!prefs_bt()); sets_labels(); }
+static void sets_wifi(lv_event_t *e) { (void)e; prefs_set_wifi(!prefs_wifi()); sets_labels(); }
 
 static void sets_row(lv_obj_t *scr, int y, const char *name, lv_obj_t **val, lv_event_cb_t minus, lv_event_cb_t plus)
 {
@@ -1455,22 +1457,25 @@ static void sets_row(lv_obj_t *scr, int y, const char *name, lv_obj_t **val, lv_
 
 static void settings_open(lv_obj_t *scr)
 {
-    sets.vol = sets.bright = sets.bt = NULL;
-    if (TH_TERMINAL) th_header(scr, "пип-01 // настройки", 40);
+    sets.vol = sets.bright = sets.bt = sets.wifi = NULL;
+    if (TH_TERMINAL) th_header(scr, "пип-01 // настройки", 28);
     else {
         lv_obj_t *title = th_text(scr, th->body, th->text, "Настройки");
-        lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 36);
+        lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 28);
     }
-    sets_row(scr, 86, TH_TERMINAL ? "громкость" : "Громкость", &sets.vol, sets_vol_down, sets_vol_up);
-    sets_row(scr, 168, TH_TERMINAL ? "яркость" : "Яркость", &sets.bright, sets_bright_down, sets_bright_up);
-    th_text_at(scr, TH_TERMINAL ? th->tiny : th->small, th->dim, TH_TERMINAL ? "bluetooth" : "Bluetooth", 70, 250);
-    sets.bt = th_text_at(scr, th->body, th->text, "", -1, 278);
-    th_button_at(scr, 133, 318, 200, TH_TERMINAL ? "вкл / выкл" : "Вкл / выкл", true, sets_bt);
-    if (TH_TERMINAL) th_footer(scr, TH_DOWN " назад", 372);
+    sets_row(scr, 62, TH_TERMINAL ? "громкость" : "Громкость", &sets.vol, sets_vol_down, sets_vol_up);
+    sets_row(scr, 132, TH_TERMINAL ? "яркость" : "Яркость", &sets.bright, sets_bright_down, sets_bright_up);
+    th_text_at(scr, TH_TERMINAL ? th->tiny : th->small, th->dim, TH_TERMINAL ? "bluetooth" : "Bluetooth", 70, 204);
+    sets.bt = th_text_at(scr, th->body, th->text, "", -1, 226);
+    th_button_at(scr, 133, 252, 200, TH_TERMINAL ? "вкл / выкл" : "Вкл / выкл", true, sets_bt);
+    th_text_at(scr, TH_TERMINAL ? th->tiny : th->small, th->dim, TH_TERMINAL ? "wi-fi" : "Wi-Fi", 70, 304);
+    sets.wifi = th_text_at(scr, th->body, th->text, "", -1, 326);
+    th_button_at(scr, 133, 352, 200, TH_TERMINAL ? "вкл / выкл" : "Вкл / выкл", true, sets_wifi);
+    if (TH_TERMINAL) th_footer(scr, TH_DOWN " назад", 408);
     sets_labels();
 }
 
-static void settings_close(void) { sets.vol = sets.bright = sets.bt = NULL; }
+static void settings_close(void) { sets.vol = sets.bright = sets.bt = sets.wifi = NULL; }
 
 /* ================= the list: the first one sits in the middle of the honeycomb ================= */
 

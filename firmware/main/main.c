@@ -112,7 +112,7 @@ void settings_save(void)
     nvs_set_u8(h, "bright", (uint8_t)bright);
     nvs_set_u8(h, "eco", pip_eco_on());
     nvs_set_i8(h, "privacy", (int8_t)phone_privacy());
-    nvs_set_blob(h, "dev", prefs_state(), sizeof(prefs_t)); /* volume, brightness, Bluetooth; pet_t and profile_t stay as they are */
+    nvs_set_blob(h, "dev", prefs_state(), sizeof(prefs_t)); /* volume, brightness, Bluetooth, Wi-Fi; pet_t and profile_t stay as they are */
     nvs_commit(h);
     nvs_close(h);
 }
@@ -143,16 +143,20 @@ static void settings_load(void)
         bool have_dev = nvs_get_blob(h, "dev", &dev, &dn) == ESP_OK;
         nvs_close(h);
         prefs_on_bright(settings_bright);
+        prefs_on_wifi(wifi_apply);
         prefs_on_change(settings_save);
         prefs_init();
         if (have_dev) prefs_restore(&dev, dn);
         else prefs_adopt_bright(bright), settings_bright(bright);
         bright = prefs_bright();
         bright_changed = true;
+        wifi_apply(prefs_wifi());
     } else {
         prefs_on_bright(settings_bright);
+        prefs_on_wifi(wifi_apply);
         prefs_on_change(settings_save);
         prefs_init();
+        wifi_apply(prefs_wifi());
     }
     profile_on_change(profile_save);
 }
