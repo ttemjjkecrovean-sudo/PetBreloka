@@ -1,0 +1,24 @@
+{
+  "files": [
+    {
+      "name": "bootloader.bin",
+      "size": 22272,
+      "sha256": "d66ef4db68532bec42948c8050079f75479b7e48498ecbaffe24418492853c45"
+    },
+    {
+      "name": "partition-table.bin",
+      "size": 3072,
+      "sha256": "162643b7f0da969e4687fd549a0c6a67348e012bbbd78fd99fa57318ce89c570"
+    },
+    {
+      "name": "ota_data_initial.bin",
+      "size": 8192,
+      "sha256": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f"
+    },
+    {
+      "name": "keypet.bin",
+      "size": 2320432,
+      "sha256": "3322dfee65ac399417fca2a39386ce67043a053e75b3715e98a1f6e2900f38bd"
+    }
+  ]
+}

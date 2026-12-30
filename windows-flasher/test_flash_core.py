@@ -1,6 +1,8 @@
 """Проверки сборки команды и поиска порта. Устройство не открывается и не шьётся."""
 from __future__ import annotations
 
+import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -50,16 +52,27 @@ class FlashCommandTests(unittest.TestCase):
                 ["python", "-m", "esptool", "write_flash", "0x0", "keypet-merged.bin"]
             )
 
-    def test_firmware_files_match_build_hashes(self) -> None:
+    def test_firmware_files_match_manifest(self) -> None:
         self.assertEqual(flash_core.check_firmware(HERE), [])
-        for name, expected in flash_core.EXPECTED_SHA256.items():
-            self.assertEqual(flash_core.sha256_file(HERE / name), expected)
+        manifest = flash_core.load_manifest(HERE)
+        names = [item.name for item in manifest.files]
+        self.assertEqual(names, [name for _addr, name in flash_core.FLASH_PARTS])
+        for item in manifest.files:
+            path = HERE / item.name
+            self.assertEqual(path.stat().st_size, item.size)
+            self.assertEqual(flash_core.sha256_file(path), item.sha256)
+        self.assertEqual((HERE / "keypet.bin").stat().st_size, 2320432)
+        self.assertEqual(
+            flash_core.sha256_file(HERE / "keypet.bin"),
+            "3322dfee65ac399417fca2a39386ce67043a053e75b3715e98a1f6e2900f38bd",
+        )
+        self.assertFalse(hasattr(flash_core, "EXPECTED_SHA256"))
 
     def test_missing_firmware_is_reported(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             errors = flash_core.check_firmware(Path(tmp))
-        self.assertEqual(len(errors), 4)
-        self.assertTrue(all("Нет файла" in err for err in errors))
+        self.assertTrue(errors)
+        self.assertTrue(any("firmware.json" in err for err in errors))
 
     def test_dry_run_does_not_need_a_port_open(self) -> None:
         lines: list[str] = []
@@ -167,6 +180,136 @@ class CliTests(unittest.TestCase):
         self.assertIn("keypet.bin", out)
         self.assertNotIn("erase_flash", out)
         self.assertNotIn("keypet-merged.bin", out)
+
+
+def _copy_firmware(dest: Path) -> None:
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in (*flash_core.FIRMWARE_NAMES, flash_core.MANIFEST_NAME):
+        shutil.copy2(HERE / name, dest / name)
+
+
+class ManifestAndDownloadTests(unittest.TestCase):
+    def test_manifest_lists_four_parts_with_size_and_hash(self) -> None:
+        raw = json.loads((HERE / "firmware.json").read_text(encoding="utf-8"))
+        manifest = flash_core.parse_manifest(raw)
+        self.assertEqual(len(manifest.files), 4)
+        self.assertEqual(
+            flash_core.FIRMWARE_BASE_URL,
+            "https://raw.githubusercontent.com/ttemjjkecrovean-sudo/PetBreloka/"
+            "cursor/windows-flasher-latest-9b31/windows-flasher/",
+        )
+
+    def test_broken_manifest_is_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            flash_core.parse_manifest("{")
+        with self.assertRaises(ValueError):
+            flash_core.parse_manifest({"files": [{"name": "keypet.bin", "size": 1, "sha256": "ab"}]})
+
+    def test_hash_mismatch_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _copy_firmware(root)
+            keypet = root / "keypet.bin"
+            data = bytearray(keypet.read_bytes())
+            data[0] ^= 0xFF
+            keypet.write_bytes(data)
+            errors = flash_core.check_firmware(root)
+        self.assertTrue(any("keypet.bin" in err for err in errors))
+        self.assertTrue(any("повреждён" in err for err in errors))
+
+    def test_size_mismatch_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _copy_firmware(root)
+            boot = root / "bootloader.bin"
+            boot.write_bytes(boot.read_bytes() + b"\x00")
+            errors = flash_core.check_firmware(root)
+        self.assertTrue(any("bootloader.bin" in err and "размер" in err for err in errors))
+
+    def test_download_saves_and_checks_files(self) -> None:
+        payload = {
+            flash_core.firmware_url(name): (HERE / name).read_bytes()
+            for name in (*flash_core.FIRMWARE_NAMES, flash_core.MANIFEST_NAME)
+        }
+
+        def fetch(url: str) -> bytes:
+            if url not in payload:
+                raise RuntimeError("нет файла " + url)
+            return payload[url]
+
+        lines: list[str] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = flash_core.prepare_firmware(root, log=lines.append, fetch=fetch)
+            self.assertEqual(source, "downloaded")
+            self.assertEqual(flash_core.check_firmware(root), [])
+            self.assertTrue((root / "firmware.json").is_file())
+            self.assertTrue((root / "keypet.bin").is_file())
+        joined = "\n".join(lines)
+        self.assertIn("Скачиваю", joined)
+        self.assertIn("Проверяю", joined)
+
+    def test_download_hash_mismatch_does_not_replace_good_local_copy(self) -> None:
+        good = {
+            flash_core.firmware_url(name): (HERE / name).read_bytes()
+            for name in (*flash_core.FIRMWARE_NAMES, flash_core.MANIFEST_NAME)
+        }
+        bad_keypet = bytearray(good[flash_core.firmware_url("keypet.bin")])
+        bad_keypet[10] ^= 0xFF
+
+        def fetch(url: str) -> bytes:
+            if url.endswith("keypet.bin"):
+                return bytes(bad_keypet)
+            return good[url]
+
+        lines: list[str] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _copy_firmware(root)
+            before = (root / "keypet.bin").read_bytes()
+            source = flash_core.prepare_firmware(root, log=lines.append, fetch=fetch)
+            after = (root / "keypet.bin").read_bytes()
+        self.assertEqual(source, "local")
+        self.assertEqual(before, after)
+        self.assertTrue(any("локальная копия" in line for line in lines))
+
+    def test_offline_fallback_uses_matching_local_copy(self) -> None:
+        def fetch(_url: str) -> bytes:
+            raise RuntimeError("нет сети")
+
+        lines: list[str] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _copy_firmware(root)
+            source = flash_core.prepare_firmware(root, log=lines.append, fetch=fetch)
+        self.assertEqual(source, "local")
+        joined = "\n".join(lines)
+        self.assertIn("Скачиваю", joined)
+        self.assertIn("Используется локальная копия прошивки.", joined)
+
+    def test_offline_without_local_copy_stops(self) -> None:
+        def fetch(_url: str) -> bytes:
+            raise RuntimeError("нет сети")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(RuntimeError) as ctx:
+                flash_core.prepare_firmware(root, fetch=fetch)
+        text = str(ctx.exception)
+        self.assertIn("локальной копии нет", text)
+        self.assertIn("Залить", text)
+
+    def test_offline_with_broken_local_copy_stops(self) -> None:
+        def fetch(_url: str) -> bytes:
+            raise RuntimeError("нет сети")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _copy_firmware(root)
+            (root / "keypet.bin").write_bytes(b"not-firmware")
+            with self.assertRaises(RuntimeError) as ctx:
+                flash_core.prepare_firmware(root, fetch=fetch)
+        self.assertIn("локальной копии нет", str(ctx.exception))
 
 
 if __name__ == "__main__":

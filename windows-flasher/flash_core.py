@@ -1,16 +1,22 @@
-"""Логика прошивки Пипа: порты, проверка файлов, команда esptool.
+"""Логика прошивки Пипа: порты, манифест, скачивание, команда esptool.
 
-Окно (flasher.py) только показывает порт, кнопку и лог. Сборка команды и поиск
-порта живут здесь, чтобы их можно было проверить без Windows и без устройства.
+Окно (flasher.py) только показывает порт, кнопку и лог. Сборка команды, поиск
+порта и загрузка прошивки живут здесь, чтобы их можно было проверить без Windows
+и без устройства.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
@@ -27,12 +33,17 @@ FLASH_PARTS: tuple[tuple[str, str], ...] = (
     ("0x20000", "keypet.bin"),
 )
 
-EXPECTED_SHA256 = {
-    "bootloader.bin": "d66ef4db68532bec42948c8050079f75479b7e48498ecbaffe24418492853c45",
-    "partition-table.bin": "162643b7f0da969e4687fd549a0c6a67348e012bbbd78fd99fa57318ce89c570",
-    "ota_data_initial.bin": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f",
-    "keypet.bin": "3322dfee65ac399417fca2a39386ce67043a053e75b3715e98a1f6e2900f38bd",
-}
+FIRMWARE_NAMES: tuple[str, ...] = tuple(name for _addr, name in FLASH_PARTS)
+
+# Стабильная ветка: программа качает отсюда манифест и четыре .bin.
+# Сами суммы в код не зашиты — их задаёт firmware.json рядом с файлами.
+FIRMWARE_BASE_URL = (
+    "https://raw.githubusercontent.com/ttemjjkecrovean-sudo/PetBreloka/"
+    "cursor/windows-flasher-latest-9b31/windows-flasher/"
+)
+MANIFEST_NAME = "firmware.json"
+DOWNLOAD_TIMEOUT = 120
+USER_AGENT = "PipFlasher/1.0"
 
 FORBIDDEN_FLASH_TOKENS = (
     "erase_flash",
@@ -53,6 +64,22 @@ FLASH_FREQ = "80m"
 FLASH_SIZE = "32MB"
 
 LogFn = Callable[[str], None]
+FetchFn = Callable[[str], bytes]
+
+
+@dataclass(frozen=True)
+class FirmwareFile:
+    name: str
+    size: int
+    sha256: str
+
+
+@dataclass(frozen=True)
+class FirmwareManifest:
+    files: tuple[FirmwareFile, ...]
+
+    def by_name(self) -> dict[str, FirmwareFile]:
+        return {item.name: item for item in self.files}
 
 
 @dataclass(frozen=True)
@@ -91,17 +118,181 @@ def firmware_paths(directory: Path | None = None) -> list[tuple[str, Path]]:
     return [(addr, root / name) for addr, name in FLASH_PARTS]
 
 
-def check_firmware(directory: Path | None = None) -> list[str]:
-    """Вернуть список ошибок. Пустой список — все четыре файла на месте и совпадают с суммами."""
+def manifest_path(directory: Path | None = None) -> Path:
+    return (directory or app_dir()) / MANIFEST_NAME
+
+
+def parse_manifest(data: bytes | str | dict) -> FirmwareManifest:
+    """Разобрать firmware.json. Нужны ровно четыре известных файла с размером и SHA-256."""
+    if isinstance(data, dict):
+        raw = data
+    else:
+        text = data.decode("utf-8") if isinstance(data, (bytes, bytearray)) else str(data)
+        try:
+            raw = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError("Манифест прошивки повреждён.") from exc
+    if not isinstance(raw, dict):
+        raise ValueError("Манифест прошивки повреждён.")
+    items = raw.get("files")
+    if not isinstance(items, list):
+        raise ValueError("В манифесте нет списка файлов.")
+    parsed: dict[str, FirmwareFile] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("Манифест прошивки повреждён.")
+        name = str(item.get("name") or "")
+        sha = str(item.get("sha256") or "").strip().lower()
+        try:
+            size = int(item.get("size"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"В манифесте неверный размер для {name or 'файла'}.") from exc
+        if name not in FIRMWARE_NAMES:
+            raise ValueError(f"В манифесте лишний файл {name}.")
+        if name in parsed:
+            raise ValueError(f"В манифесте файл {name} указан дважды.")
+        if size <= 0:
+            raise ValueError(f"В манифесте неверный размер для {name}.")
+        if not re.fullmatch(r"[0-9a-f]{64}", sha):
+            raise ValueError(f"В манифесте неверная сумма SHA-256 для {name}.")
+        parsed[name] = FirmwareFile(name=name, size=size, sha256=sha)
+    missing = [name for name in FIRMWARE_NAMES if name not in parsed]
+    if missing:
+        raise ValueError("В манифесте нет файлов: " + ", ".join(missing) + ".")
+    return FirmwareManifest(files=tuple(parsed[name] for name in FIRMWARE_NAMES))
+
+
+def load_manifest(directory: Path | None = None) -> FirmwareManifest:
+    path = manifest_path(directory)
+    if not path.is_file():
+        raise ValueError(f"Нет файла {MANIFEST_NAME} рядом с программой.")
+    return parse_manifest(path.read_bytes())
+
+
+def check_firmware(
+    directory: Path | None = None,
+    manifest: FirmwareManifest | None = None,
+) -> list[str]:
+    """Вернуть список ошибок. Пустой список — манифест и четыре файла совпадают."""
+    root = directory or app_dir()
     errors: list[str] = []
-    for _addr, path in firmware_paths(directory):
+    if manifest is None:
+        try:
+            manifest = load_manifest(root)
+        except ValueError as exc:
+            return [str(exc)]
+    expected = manifest.by_name()
+    for _addr, path in firmware_paths(root):
         if not path.is_file():
             errors.append(f"Нет файла {path.name} рядом с программой.")
             continue
-        expected = EXPECTED_SHA256.get(path.name)
-        if expected and sha256_file(path) != expected:
+        item = expected[path.name]
+        actual_size = path.stat().st_size
+        if actual_size != item.size:
+            errors.append(
+                f"Файл {path.name} повреждён: размер {actual_size}, в манифесте {item.size}."
+            )
+            continue
+        if sha256_file(path) != item.sha256:
             errors.append(f"Файл {path.name} повреждён или это не та сборка.")
     return errors
+
+
+def firmware_url(name: str, base_url: str | None = None) -> str:
+    base = (base_url or FIRMWARE_BASE_URL).rstrip("/") + "/"
+    return base + name
+
+
+def download_url(url: str, timeout: float = DOWNLOAD_TIMEOUT) -> bytes:
+    """Скачать файл по HTTPS. Кэш GitHub обходится меткой времени в запросе."""
+    stamp = str(int(time.time()))
+    sep = "&" if "?" in url else "?"
+    req = urllib.request.Request(
+        url + sep + "t=" + stamp,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"Сервер ответил {exc.code} при скачивании {url}.") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Нет связи при скачивании {url}: {exc.reason}.") from exc
+    except TimeoutError as exc:
+        raise RuntimeError(f"Истекло время скачивания {url}.") from exc
+
+
+def _write_bytes(path: Path, data: bytes) -> None:
+    path.write_bytes(data)
+
+
+def _install_downloaded(src_dir: Path, dest_dir: Path) -> None:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for name in (*FIRMWARE_NAMES, MANIFEST_NAME):
+        os.replace(src_dir / name, dest_dir / name)
+
+
+def local_firmware_ready(directory: Path | None = None) -> bool:
+    return not check_firmware(directory)
+
+
+def prepare_firmware(
+    directory: Path | None = None,
+    log: LogFn | None = None,
+    fetch: FetchFn | None = None,
+    base_url: str | None = None,
+) -> str:
+    """Скачать манифест и четыре части, проверить и положить рядом с программой.
+
+    Если скачать не удалось, а локальные файлы совпадают с последним сохранённым
+    манифестом, оставляем их. Иначе поднимаем ошибку и ничего не пишем на брелок.
+    Возвращает «downloaded» или «local».
+    """
+    root = directory or app_dir()
+    getter = fetch or download_url
+    url_base = base_url or FIRMWARE_BASE_URL
+
+    def say(line: str) -> None:
+        if log:
+            log(line)
+
+    say("Скачиваю прошивку…")
+    tmp: tempfile.TemporaryDirectory | None = None
+    try:
+        say(f"Скачиваю {MANIFEST_NAME}…")
+        manifest_bytes = getter(firmware_url(MANIFEST_NAME, url_base))
+        manifest = parse_manifest(manifest_bytes)
+        tmp = tempfile.TemporaryDirectory(prefix="pip-fw-", dir=str(root))
+        tmp_dir = Path(tmp.name)
+        _write_bytes(tmp_dir / MANIFEST_NAME, manifest_bytes if isinstance(manifest_bytes, (bytes, bytearray)) else str(manifest_bytes).encode("utf-8"))
+        for name in FIRMWARE_NAMES:
+            say(f"Скачиваю {name}…")
+            data = getter(firmware_url(name, url_base))
+            _write_bytes(tmp_dir / name, data)
+        say("Проверяю скачанные файлы…")
+        errors = check_firmware(tmp_dir, manifest)
+        if errors:
+            raise RuntimeError("\n".join(errors))
+        _install_downloaded(tmp_dir, root)
+        say("Прошивка скачана и проверена.")
+        return "downloaded"
+    except Exception as exc:  # noqa: BLE001 - любая ошибка сети или проверки ведёт к запасному пути
+        say(f"Не удалось скачать прошивку: {exc}")
+        say("Проверяю локальную копию…")
+        if local_firmware_ready(root):
+            say("Используется локальная копия прошивки.")
+            return "local"
+        raise RuntimeError(
+            "Не удалось скачать прошивку, и локальной копии нет. "
+            "Проверьте интернет и снова нажмите «Залить»."
+        ) from exc
+    finally:
+        if tmp is not None:
+            tmp.cleanup()
 
 
 def parse_vid_pid(text: str) -> tuple[int | None, int | None]:
@@ -533,6 +724,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "flash_core.py --print-command --port COM5\n"
             "flash_core.py --list-ports\n"
             "flash_core.py --check-firmware\n"
+            "flash_core.py --prepare-firmware\n"
             "Запись на устройство из этой машины не выполняется: для окна запустите flasher.py."
         )
         return 0
@@ -542,6 +734,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("\n".join(errors))
             return 1
         print("ok: четыре файла на месте")
+        return 0
+    if "--prepare-firmware" in args:
+        try:
+            source = prepare_firmware(log=print)
+        except RuntimeError as exc:
+            print(str(exc))
+            return 1
+        print("ok: " + ("скачано" if source == "downloaded" else "локальная копия"))
         return 0
     if "--list-ports" in args:
         ports = list_serial_ports()
