@@ -1,6 +1,7 @@
-/* Wi-Fi radio for the settings toggle. Starts station mode with no network join:
-   SSID, password and scan stay out of this pass. Default is off, matching the saved prefs. */
+/* Wi-Fi radio for the settings toggle and the Wi-Fi menu page. Starts station mode with no network join:
+   SSID, password and scan stay out. Default is off, matching the saved prefs. */
 #include "board.h"
+#include "net.h"
 #include "prefs.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -8,7 +9,7 @@
 #include "esp_wifi.h"
 
 static const char *TAG = "wifi";
-static bool stack_ready, radio_on;
+static bool stack_ready, radio_on, radio_failed;
 
 static bool wifi_stack(void)
 {
@@ -30,6 +31,7 @@ void wifi_apply(bool on)
     if (on) {
         if (!wifi_stack()) {
             ESP_LOGE(TAG, "Wi-Fi stack did not start");
+            radio_failed = true;
             prefs_wifi_report(2);
             return;
         }
@@ -37,11 +39,13 @@ void wifi_apply(bool on)
             esp_err_t err = esp_wifi_start();
             if (err != ESP_OK) {
                 ESP_LOGE(TAG, "esp_wifi_start: %s", esp_err_to_name(err));
+                radio_failed = true;
                 prefs_wifi_report(2);
                 return;
             }
             esp_wifi_set_ps(WIFI_PS_MIN_MODEM); /* share the radio with Bluetooth and light sleep */
             radio_on = true;
+            radio_failed = false;
             ESP_LOGI(TAG, "station on, no network joined");
         }
         prefs_wifi_report(1);
@@ -51,6 +55,28 @@ void wifi_apply(bool on)
             radio_on = false;
             ESP_LOGI(TAG, "station off");
         }
+        radio_failed = false;
         prefs_wifi_report(0);
     }
 }
+
+static void wifi_query(wifi_page_t *s)
+{
+    s->on = prefs_wifi();
+    s->started = radio_on;
+    s->failed = radio_failed;
+}
+
+static void wifi_act(int what)
+{
+    if (what == WIFI_RECONNECT) { /* restart the station the same way Bluetooth drops the phone so it comes back */
+        if (!prefs_wifi()) return;
+        if (radio_on) esp_wifi_stop(), radio_on = false;
+        wifi_apply(true);
+        return;
+    }
+    /* forget: nothing is stored yet, so this only drops a join if one is up */
+    if (radio_on) esp_wifi_disconnect();
+}
+
+void wifi_page_bind(void) { wifi_on_page(wifi_query, wifi_act); }

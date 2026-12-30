@@ -1,5 +1,6 @@
 /* WebAssembly host for the web simulator (sim/web/index.html): the page drives time, touch, IMU and buttons. */
 #include "fakephone.h"
+#include "fakenet.h"
 #include "lvgl.h"
 #include "pip.h"
 #include "shell.h"
@@ -38,6 +39,7 @@ EMSCRIPTEN_KEEPALIVE void sim_init(unsigned seed)
     prefs_init();
     shell_create();
     fake_phone_init();
+    fake_wifi_init();
     shell_battery(82, false); /* a pretend battery */
 }
 

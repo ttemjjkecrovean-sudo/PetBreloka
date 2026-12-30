@@ -455,7 +455,7 @@ setInterval(() => { /* what the keychain asked the phone to do */
 
 const SCREENS = { pair: 'сопряжение', call: 'звонок', banner: 'уведомление', pip: 'Пип', menu: 'меню', stopwatch: 'секундомер', badge: 'бейдж', clock: 'часы', care: 'Пип: забота', qr: 'Quick QR', timer: 'таймер',
   torch: 'фонарик', notify: 'уведомления', music: 'музыка', camera: 'камера',
-  games: 'игры', coin: 'монетка', dice: 'кубик', settings: 'настройки', bt: 'bluetooth' };
+  games: 'игры', coin: 'монетка', dice: 'кубик', settings: 'настройки', bt: 'bluetooth', wifi: 'wi-fi' };
 const NEEDS = [['food', 'Еда'], ['energy', 'Энергия'], ['fun', 'Веселье'], ['love', 'Внимание'], ['walk', 'Прогулки'], ['dayMood', 'Настроение дня']];
 const needsEl = document.getElementById('needs');
 needsEl.innerHTML = NEEDS.map(([k, t]) => `<div class="need"><span>${t}</span><div class="bar" id="bar-${k}"><i></i></div><span class="val" id="val-${k}"></span></div>`).join('');

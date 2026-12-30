@@ -1,6 +1,7 @@
 /* The menu's apps. Each one builds its screen in open() and cleans its timers in close().
    Colours, fonts, the clock face and the meters come from the current theme (theme.h). */
 #include "doodle.h"
+#include "net.h"
 #include "prefs.h"
 #include "phone.h"
 #include "pip.h"
@@ -1497,6 +1498,7 @@ const app_t apps[] = {
     {.id = "camera", .name = "Камера", .icon = ICON_CAMERA, .color = 0x30D158, .open = phone_camera_open, .close = phone_camera_close,
      .button = phone_camera_button, .awake = true},
     {.id = "bt", .name = "Bluetooth", .icon = ICON_BT, .color = 0x0A84FF, .open = phone_bt_open, .close = phone_bt_close},
+    {.id = "wifi", .name = "Wi-Fi", .icon = ICON_WIFI, .color = 0x64D2FF, .open = wifi_page_open, .close = wifi_page_close},
     {.id = "settings", .name = "Настройки", .icon = ICON_SET, .color = 0x8E8E93, .open = settings_open, .close = settings_close},
     /* the games, listed by "games" and not in the menu */
     {.id = "coin", .name = "Монетка", .icon = ICON_COIN, .open = cn_open, .close = cn_close, .imu = cn_imu, .button = cn_button,

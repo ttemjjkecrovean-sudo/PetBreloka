@@ -866,5 +866,6 @@ void app_main(void)
     xTaskCreate(sensors_task, "sensors", 4096, NULL, 5, NULL);
     xTaskCreate(audio_task, "audio", 4096, NULL, 6, NULL);
     ble_start();
+    wifi_page_bind();
     debug_start();
 }

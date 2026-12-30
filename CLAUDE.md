@@ -51,7 +51,7 @@ pet, settings, bonds - survives). Works as a plain file (`Pip-Windows.bat` / `Pi
 in Chrome/Edge) and from GitHub Pages. `docs/debug.html` is the developer page (USB/Bluetooth buttons, or served by
 `tools/pipdebug.py`). Board commands for settings: `name first|last|org`, `link i service|handle|url`, `power s`,
 `bright %`, `vol %`, `theme i`, `privacy i`, `feat i 0|1`, `eco 0|1`, `config` (answers `@C {json}`); all persisted by main.c in NVS.
-On-device «Настройки»: volume, brightness, Bluetooth and Wi-Fi on/off; they live in the NVS key `dev` (`prefs_t`), not in `pet_t` or `profile_t`. Wi-Fi starts station mode with no network join.
+On-device «Настройки»: volume, brightness, Bluetooth and Wi-Fi on/off; they live in the NVS key `dev` (`prefs_t`), not in `pet_t` or `profile_t`. The Bluetooth menu app shows who is connected, reconnects the phone and forgets bonds. The Wi-Fi menu app shows radio/station status, restarts the station and forgets a join; there is no network picker. Wi-Fi starts station mode with no network join.
 Dark screen = sleeping chip (always, not only eco): main.c releases its PM locks, the chip drops to 80 MHz and
 light-sleeps between wakeups (LVGL every 50 ms, the speaker's I2S closed); Bluetooth uses modem sleep on the main XTAL.
 Light sleep isolates pins unless listed in `pm_keep_pins()`; with a USB host on the debug port it never light-sleeps.

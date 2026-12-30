@@ -197,6 +197,15 @@ static float glyph(int icon, float x, float y)
         }
         return fmaxf(d, -(hypotf(x, y) - 10));
     }
+    case ICON_WIFI: { /* a dot and three arcs opening upward */
+        float d = hypotf(x, y - 22) - 5;
+        for (int i = 1; i <= 3; i++) {
+            float arc = fabsf(hypotf(x, y - 22) - i * 12.0f) - 3.2f;
+            if (y > 22 - i * 4) arc = 1e9f;
+            d = fminf(d, arc);
+        }
+        return d;
+    }
     }
     return 1e9f;
 }
